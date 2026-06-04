@@ -1,0 +1,9 @@
+E: 5.0
+disp: 0.00625
+geometry: wall
+l: 100
+material: plastic
+meshing: done
+num_elements: 16
+postprocessing: done
+simulation: done

@@ -1,0 +1,44 @@
+import os
+from pathlib import Path
+
+# simple dummy workflow for testing openbis uploading
+
+meshes = [1, 2, 3, 4, 5]
+
+rule GenerateMesh:
+    input: 
+        y = "tests/{name}/input.yaml",
+        s = "scripts/meshing.py"
+    output: "tests/{name}/output_mesh.yaml", "tests/{name}/mesh.msh"
+    log: "tests/{name}/log_mesh.log"
+    conda: "envs/dummy.yml"
+    shell: "python {input.s} {input.y} {output} > {log} 2>&1"
+
+rule RunSimulation:
+    input: 
+        y = "tests/{name}/output_mesh.yaml",
+        m = "tests/{name}/mesh.msh",
+        s = "scripts/simulation.py"
+    output: "tests/{name}/output_sim.yaml", "tests/{name}/sim.xdmf"    
+    log: "tests/{name}/log_sim.log"
+    conda: "envs/dummy.yml"
+    shell: "python {input.s} {input.y} {input.m} {output} > {log} 2>&1"
+
+rule PostProcessing:
+    input: 
+        y = "tests/{name}/output_sim.yaml",
+        x = "tests/{name}/sim.xdmf",
+        s = "scripts/postprocessing.py"
+    output: "tests/{name}/output_post.yaml"
+    log: "tests/{name}/log_post.log"
+    conda: "envs/dummy.yml"
+    shell: "python {input.s} {input.y} {input.x} {output} > {log} 2>&1"
+
+rule Convergence_plot:
+    input: 
+        fi = expand("tests/mesh_{meshes}/output_post.yaml", meshes=meshes),
+        s = "scripts/convergence_plot.py"
+    output: "tests/convergence_plot.png"
+    log: "tests/log_convergence_plot.log"
+    conda: "envs/dummy.yml"
+    shell: "python {input.s} --input {input.fi} --output {output} > {log} 2>&1"
