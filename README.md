@@ -13,9 +13,16 @@ so any Snakemake workflow that enables that reporter can be uploaded with no wor
 
 ## Install
 
+With conda (creates the `openbis` environment and installs the package into it):
+
 ```bash
 conda env create -f env.yml
 conda activate openbis
+```
+
+Or into an existing Python environment:
+
+```bash
 pip install -e .
 ```
 
