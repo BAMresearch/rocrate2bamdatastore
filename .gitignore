@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# The real full-size RO-Crate (~120 MB). The trimmed fixture in
+# tests/test_data/ is committed instead; rebuild with build_fixture.py.
+fenics-aggregate-rocrate/
+
+# Reference-only clone (do not modify / commit)
+NFDI4IngModelValidationPlatform/
