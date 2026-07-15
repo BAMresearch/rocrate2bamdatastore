@@ -130,7 +130,8 @@ run's other steps, because it carries the only trustworthy elapsed time in the e
 ### Timestamps are kept verbatim
 
 `Step.start_time` / `end_time` are **`str`**, byte-identical to the crate, never parsed into a
-`datetime` in the model. They feed the step object's `start_date` / `end_date` (§5). There is
+`datetime` in the model. The mapping localizes them to Europe/Berlin when it writes the step's
+`start_date` / `end_date` (§5). There is
 deliberately **no `Step.duration` property** — you cannot accidentally compute a nonsense number
 if the API does not offer one. The parser does attempt a parse, but only to emit the
 negative-duration warning.
@@ -170,9 +171,10 @@ Property set confirmed against `trying/test_bammasterdata.ipynb`
 
 Notes on this choice:
 
-- `start_date` / `end_date` are **TIMESTAMP** in standard ELN-LIMS, so they carry the crate's
-  `2026-06-30 18:59:12`. **First implementation step: confirm the exact accepted timestamp format
-  and assumed timezone against `playground`** (the crate strings are naive — no timezone).
+- `start_date` / `end_date` are **TIMESTAMP** in standard ELN-LIMS. The crate strings are naive
+  (no timezone); we interpret them as **Europe/Berlin local time** and attach the DST-correct
+  offset via `zoneinfo` (so the June runs get `+02:00`). First implementation step: confirm the
+  exact accepted timestamp string format against `playground`.
 - The inverted-timestamp bug (HANDOVER §4.2) simply shows up as `end_date < start_date`. It is
   *surfaced*, never turned into a bogus computed duration.
 - This replaces the earlier `TASK` stand-in and **removes the dummy `responsible_person` /
@@ -214,7 +216,8 @@ runs (`create_mesh.py`, `run_simulation.py`, `Snakefile` each identical everywhe
 ### The Snakefile
 
 - **Uploaded** as one `ENTRY` + `RAW_DATA` dataset — the dedup above places it in `WORKFLOW`
-  automatically. The aggregate `ro-crate-metadata.json` goes there too, as a provenance artifact.
+  automatically. (The crate's own `ro-crate-metadata.json` / `provenance.*` files are read for
+  parsing but **not** uploaded — see §7.)
 - **Linked** as the **parent of the script `ENTRY`s** (the files with
   `encodingFormat: text/x-python` / `@type` including `SoftwareSourceCode`), which are themselves
   already parents of the rule steps that call them:
@@ -227,11 +230,10 @@ runs (`create_mesh.py`, `run_simulation.py`, `Snakefile` each identical everywhe
   A tidy definitional spine rooted at the single shared Snakefile. Snakefile→script links sit
   inside `WORKFLOW`; script→step links cross into the run collections.
 
-- **Alternatives** (not chosen):
-  - *Snakefile → parent of each run's synthetic `benchmark` step* — makes the Snakefile the
-    per-run root, but is 12 links instead of 2.
-  - *Snakefile / `#snakemake` as a `SOFTWARE` object* — **deferred**: needs a software object
-    type to exist, and this round deliberately reduces datamodel commitments.
+This parent-of-the-scripts topology is the **chosen** one. Considered and rejected: Snakefile as
+parent of each run's synthetic `benchmark` step (12 links instead of 2); and modelling the
+Snakefile / `#snakemake` as a `SOFTWARE` object (deferred — needs a software object type, which
+this round deliberately avoids committing to).
 
 ---
 
@@ -239,8 +241,7 @@ runs (`create_mesh.py`, `run_simulation.py`, `Snakefile` each identical everywhe
 
 ```
 /SPACE/PROJECT/
-  WORKFLOW      the Snakefile + aggregate ro-crate-metadata.json,
-                + every file byte-identical across runs (the scripts)
+  WORKFLOW      the Snakefile + every file byte-identical across runs (the scripts)
   RUN_1_1       that run's own files + its EXPERIMENTAL_STEPs
   RUN_1_05
   …             one collection per crate subfolder (12)
@@ -272,8 +273,9 @@ result plot).
 naive reading says upload them — but every byte inside them is already being uploaded as per-run
 datasets. Uploading them too would *exactly double* storage. `--upload-subcrate-zips` to opt in.
 
-Per-run crate artifacts (`ro-crate-metadata.json`, `provenance.jsonld`, `provenance.ttl`) are off
-by default; `--include-crate-artifacts` adds them as ENTRYs in their run's collection.
+The crate's metadata/provenance files (`ro-crate-metadata.json`, `provenance.jsonld`,
+`provenance.ttl`, both aggregate and per-run) are **read for parsing but never uploaded** — they
+are machine artifacts, not results.
 
 ---
 
@@ -300,6 +302,12 @@ collection `RUN_1_1` — and every write is get-or-create by that code.
   this you get a mysterious 401 somewhere around run 9.
 - `--continue-on-error` (default **on**): one corrupt run must not kill the other eleven. Exit
   code 1 if any run failed.
+- **Missing files.** A file the crate declares but the zip does not contain cannot be hashed,
+  deduped, or attached. The planner records a `MISSING_FILE` warning and still creates the
+  object (no dataset, no sha256, so the provenance links survive). Before the executor writes
+  anything, the CLI **stops and lets the user decide**: `--on-missing-file ask` (default — prompt
+  fail-or-continue), `fail` (abort), or `skip` (continue, uploading everything except the missing
+  files). `--dry-run` only reports them.
 
 ---
 
@@ -319,8 +327,7 @@ COLLECTION /7.7_ARADERMA/MY_PROJECT/WORKFLOW                    [CREATE]
            children → FILE_WF_CREATE_MESH_PY, FILE_WF_RUN_SIMULATION_PY
   ENTRY  FILE_WF_CREATE_MESH_PY     create_mesh.py         3.4 kB  +RAW_DATA   (shared by 12 runs)
   ENTRY  FILE_WF_RUN_SIMULATION_PY  run_simulation.py     11.6 kB  +RAW_DATA   (shared by 12 runs)
-  ENTRY  FILE_WF_ROCRATE_METADATA   ro-crate-metadata.json  59 kB  +RAW_DATA   (aggregate provenance)
-  (12 subcrate zips NOT uploaded; use --upload-subcrate-zips)
+  (12 subcrate zips + all ro-crate-metadata.json / provenance.* NOT uploaded)
 
 COLLECTION /7.7_ARADERMA/MY_PROJECT/RUN_1_1                     [CREATE]
   ENTRY  FILE_1_1_PARAMETERS_1_1_JSON  _EXTERNAL/parameters_1_1.json   +RAW_DATA  [preview]
@@ -341,7 +348,7 @@ COLLECTION /7.7_ARADERMA/MY_PROJECT/RUN_1_1                     [CREATE]
            start_date 2026-06-30 18:59:12   end_date 2026-06-30 18:59:14   ← the only true interval
   … (11 more runs)
 
-SUMMARY   13 collections · 88 objects (52 ENTRY, 36 EXPERIMENTAL_STEP) · 52 datasets · ~1.4 GB
+SUMMARY   13 collections · 87 objects (51 ENTRY, 36 EXPERIMENTAL_STEP) · 51 datasets · ~1.4 GB
 WARNINGS  24  negative step duration (upstream: snakemake-report-plugin-metadata4ing 2.0.1)
            0  dangling links
 ```
@@ -365,9 +372,10 @@ The tests that earn their keep:
 | exactly 24 negative-duration warnings (12 runs × 2 real steps), none for the synthetic step | **fails loudly the day upstream fixes the bug — which is when we want to know** |
 | `create_mesh.py`, `run_simulation.py`, `Snakefile` each yield exactly **one** ENTRY, in `WORKFLOW`, never a per-run duplicate | the SHA-256 dedup / hoist |
 | the Snakefile ENTRY is a parent of both script ENTRYs | the linking topology |
-| `start_date` / `end_date` equal the crate's `startTime` / `endTime` verbatim; `Step` has no `duration` attribute | timestamp handling and silent bogus durations |
+| the model `Step` keeps `startTime` / `endTime` verbatim and has no `duration`; the mapping localizes them to Europe/Berlin (`+02:00` for the June runs) on `start_date` / `end_date` | timestamp handling, timezone, and silent bogus durations |
 | the parser source contains no `"Fenics"` / hardcoded folder names | genericity, mechanically enforced |
 | running the plan twice against the fake backend creates 0 objects the second time | idempotency |
+| a crate declaring a file absent from the zip emits a `MISSING_FILE` warning; `--on-missing-file fail` aborts, `skip` continues without that dataset | the missing-file policy |
 
 A single extracted subcrate directory is used as a **second fixture** to exercise the single-run
 (non-aggregate) code path.
@@ -390,14 +398,20 @@ single byte is written to the datastore. Ship and review it before starting Phas
 
 ---
 
-## 12. Open questions
+## 12. Settled decisions
 
-1. **Do `EXPERIMENTAL_STEP.start_date` / `end_date` accept the crate's naive timestamp string**
-   (`2026-06-30 18:59:12.208600`), and what timezone is assumed? Answerable in five minutes
-   against `playground`; decides whether any precision is lost.
-2. **Snakefile linking topology** — parent-of-the-scripts (recommended), parent-of-each-run's-
-   benchmark-step, or a `SOFTWARE` object (deferred)?
-3. **Missing-file policy** — a file declared in the crate but absent from the zip cannot be
-   hashed, so it cannot be deduped or attached. Warn and skip, or fail the run?
-4. **Per-run crate artifacts** (`ro-crate-metadata.json`, `provenance.jsonld`, `provenance.ttl`) —
-   upload them (off by default), or leave them out of scope for the prototype?
+The earlier open questions are now decided:
+
+1. **Timestamps → Europe/Berlin.** The crate's naive `startTime` / `endTime` are interpreted as
+   Berlin local time, DST-correct offset attached via `zoneinfo` (June runs → `+02:00`), and
+   written to `EXPERIMENTAL_STEP.start_date` / `end_date`. The exact string format accepted by
+   `start_date` / `end_date` is confirmed against `playground` as the first implementation step.
+2. **Snakefile linking → parent of the script ENTRYs** (§6).
+3. **Missing files → warn and stop.** The user decides whether to fail or continue without the
+   missing file's upload (`--on-missing-file ask|fail|skip`, default `ask`; §8).
+4. **Crate metadata/provenance files → never uploaded.** `ro-crate-metadata.json`,
+   `provenance.jsonld`, `provenance.ttl` (aggregate and per-run) are read for parsing only (§7).
+
+One item stays genuinely open and is a five-minute check at the start of Phase 2, not a blocker:
+confirming the precise timestamp string `EXPERIMENTAL_STEP.start_date` / `end_date` will accept on
+the live instance.
