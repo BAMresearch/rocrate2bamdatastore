@@ -295,6 +295,14 @@ stand-ins, filling mandatory-but-meaningless properties with defaults.
 Defaults for the mandatory-but-useless ones: `responsible_person = /BAM_GLOBAL/BAM_DATA/ARADERMA`,
 `last_check = 2026-04-30`, `check_interval = 30`.
 
+**Prototype decision.** The `TASK` stand-in above (with its faked mandatory properties) is *not*
+what the prototype uses. Rule/computation objects map to the existing **`EXPERIMENTAL_STEP`**
+type instead, which has native `start_date` / `end_date` fields — so the `CreateAction`
+start/end times are stored properly and no property has to be faked. The **shell command is
+deliberately not stored** (the `Snakefile` is shipped in the crate and carries it), which removes
+the whole Snakefile-parsing subsystem. The `IO_ENTITY` / `RULE` datamodel below is **deferred
+until after the prototype**. See `IMPLEMENTATION_PLAN.md` §5–§6.
+
 ### The intended replacement is already drafted
 
 `trying/test_bammasterdata.ipynb` defines the target types via `bam_masterdata`:
