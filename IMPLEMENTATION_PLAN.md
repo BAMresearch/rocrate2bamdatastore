@@ -78,7 +78,10 @@ src/rocrate2openbis/
   util/
     hashing.py                     # streaming SHA-256 — the dedup key
     preview.py                     # yaml/json preview, size-capped
-tests/                             # offline, against the real crate fixture
+README.md                          # user-facing guide (install + usage)
+tests/
+  test_data/                       # the trimmed crate fixture (+ build_fixture.py)
+  ...                              # offline tests, run with pytest
 ```
 
 **Dependencies: `pybis` + `PyYAML`. Nothing else.**
@@ -91,6 +94,55 @@ nested-zip layout. `rdflib` only becomes justified if we later want units out of
 
 There is **no Snakefile parser and no command-extraction code**: the shell command is not stored
 (see §6), so the Snakefile is treated as an ordinary payload file.
+
+### Why a separate `plan/` package
+
+`plan/` is the **pure, network-free planning layer** — the concrete realisation of the §2
+plan/execute split. It turns a parsed `Crate` (plus a `Mapping`) into a fully-materialised,
+serialisable `UploadPlan` *without touching the network*:
+
+- `plan/spec.py` — the serialisable dataclasses `ObjectSpec`, `CollectionSpec`, `DatasetSpec`,
+  `UploadPlan`, describing *what would be created*, plus `UploadPlan.check_integrity()`.
+- `plan/planner.py` — `Crate + Mapping → UploadPlan`, holding the SHA-256 dedup registry (§6).
+- `plan/naming.py` — deterministic openBIS code sanitisation (`RUN_1_1`, `FILE_1_1_MESH_MSH`, …).
+- `plan/render.py` — `UploadPlan → text / JSON` for `--dry-run`.
+
+It is called `plan/` because it produces the **plan of the upload**, decoupled from *writing* it
+(that is `executor.py` + `backend/`). This decoupling is what makes `--dry-run` trustworthy, lets
+the whole test suite run offline, and turns link-integrity into an assertable property of a data
+structure rather than something you discover mid-upload.
+
+---
+
+## 3a. Conventions, tooling & process
+
+- **Packaging — `pyproject.toml`.** Does not exist in the repo yet; created in Phase 0
+  (setuptools, `src/` layout, `requires-python >= 3.10`, console_script `rocrate2openbis`).
+  Runtime deps `pybis` + `PyYAML`; dev extras `pytest`, `black`, `isort`. `env.yml` already lists
+  `black`/`isort`; `pyproject.toml` is the source of truth for the package and its tool config.
+- **Typing — used as much as possible.** Type hints on every function, method and dataclass;
+  `from __future__ import annotations`; frozen dataclasses for the parsed model; `typing.Protocol`
+  for the `Mapping` and `Backend` seams. The code targets a clean type-checker pass (a `mypy`
+  config is optional).
+- **Formatting — black + isort**, configured in `pyproject.toml` (`[tool.black]`,
+  `[tool.isort] profile = "black"`), run before every commit.
+- **Tests — pytest.** They live in `tests/` and run with `pytest` from the repo root. All Phase-1
+  tests are offline — no pybis, no server (§10).
+- **Test data — a trimmed fixture in `tests/test_data/`.** The real crate
+  (`fenics-aggregate-rocrate/fenics_rocrate.zip`) is **120 MB**, too heavy to commit. A trimmed
+  fixture is committed instead: the full 12-run nested structure and **all metadata kept real**
+  (every `ro-crate-metadata.json`, `Snakefile`, `create_mesh.py`, `run_simulation.py`,
+  `parameters_*.json`, `solution_metrics.json`, `provenance.*`), while the bulky payloads
+  (`solution_field_data.zip`, `mesh.msh`) are replaced with tiny stubs — a few hundred KB total,
+  exercising all tested behaviour. A committed `tests/test_data/build_fixture.py` reproduces the
+  fixture from the real crate. The real 120 MB crate stays untracked (`.gitignore`) for Phase-2
+  live runs.
+- **README — user-facing.** `README.md` documents install, `rocrate2openbis --space … --project …
+  crate.zip`, `--dry-run`, `--on-missing-file`, a worked example against the fixture, and points
+  to `HANDOVER.md` / this file for the design.
+- **Implementation process — step-wise via subagents.** The build follows the §11 phases; each
+  step is delegated to a dedicated subagent with a scoped task, and reviewed (passing `pytest`, or
+  the `--dry-run` output) before the next step starts.
 
 ---
 
@@ -359,8 +411,9 @@ WARNINGS  24  negative step duration (upstream: snakemake-report-plugin-metadata
 
 ## 10. Testing
 
-All offline, against the real `fenics_rocrate.zip`. `pybis` is imported only inside
-`backend/pybis_backend.py`, so the suite runs with no server and no credentials.
+Run with **`pytest`** from the repo root. All tests are offline, against the trimmed crate fixture
+in `tests/test_data/` (§3a). `pybis` is imported only inside `backend/pybis_backend.py`, so the
+suite runs with no server and no credentials.
 
 The tests that earn their keep:
 
@@ -386,7 +439,7 @@ A single extracted subcrate directory is used as a **second fixture** to exercis
 
 | Phase | Content | Needs credentials? |
 |---|---|---|
-| **0** | packaging: `pyproject.toml`, `src/` layout, entry point, `--help` | no |
+| **0** | packaging: `pyproject.toml` (with black/isort/pytest config), `src/` layout, entry point, `--help`, the user-facing `README.md`, and the trimmed `tests/test_data/` fixture | no |
 | **1** | **the read side**: reader, parser, hashing, preview, mapping (`ENTRY` + `EXPERIMENTAL_STEP`), planner, `--dry-run` (+`--json`), full offline test suite | **no** |
 | **2** | **the write side**: pybis backend, executor, get-or-create, dataset attach, preflight, resume. First live upload to `playground` under a throwaway project. Retire `test_workflow/upload_all.py` | yes |
 | **3** | **finalise the datamodel** once the real object types are decided — adopt them in the single `mapping.py`; file the upstream bug reports (inverted per-step timestamps; ask the plugin to add checksums and the resolved shell command to the crate) | — |
@@ -395,6 +448,10 @@ A single extracted subcrate directory is used as a **second fixture** to exercis
 **Phase 1 carries most of the difficulty and needs no openBIS access at all.** It is reviewable
 end-to-end — you can see the exact objects, links and datasets the tool *would* create — before a
 single byte is written to the datastore. Ship and review it before starting Phase 2.
+
+Each phase (and, within a phase, each self-contained step) is implemented by a **dedicated
+subagent** with a scoped task, and reviewed — passing `pytest`, or the `--dry-run` output —
+before the next step starts.
 
 ---
 
