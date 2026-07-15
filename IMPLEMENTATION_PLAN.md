@@ -50,7 +50,7 @@ Why it is worth the extra layer:
   assert on the resulting data structure.
 - **Link integrity becomes an assertable property.** `plan.check_integrity()` raises if any
   parent/child reference dangles or any object code is duplicated. The bug that broke the
-  prototype (HANDOVER §5) becomes *impossible to ship*, rather than merely fixed.
+  earlier upload script (HANDOVER §5) becomes *impossible to ship*, rather than merely fixed.
 
 ---
 
@@ -304,7 +304,7 @@ this round deliberately avoids committing to).
 The dedup key is the file's **SHA-256** (§6). Consequences:
 
 - **`mesh.msh`** is `create_mesh`'s output *and* `run_simulation`'s input → **one** ENTRY, child of
-  the first step and parent of the second. **The chain links.** *This is the prototype's bug,
+  the first step and parent of the second. **The chain links.** *This is the earlier script's bug,
   eliminated by construction.*
 - **`_EXTERNAL/parameters_1_1.json`** feeds *both* steps → one ENTRY, parent of both.
 - **`create_mesh.py`, `run_simulation.py`, `Snakefile`** are identical across all 12 runs → one
@@ -340,7 +340,7 @@ collection `RUN_1_1` — and every write is get-or-create by that code.
   runs 1–6 are found and skipped, run 7 resumes. That is the entire recovery story, and it is why
   deterministic codes matter more than anything else here.
 - **Lookup is an exact identifier fetch**, not a `where={'$name': …}` property search. Even with
-  the prototype's path bug fixed, that fuzzy indexed search stays unreliable immediately after a
+  that earlier path bug fixed, that fuzzy indexed search stays unreliable immediately after a
   write.
 - **Codes are prefixed** (`RUN_1_1`, not `1_1`): cheap insurance against a leading-digit
   restriction on collection codes, and it namespaces runs away from `WORKFLOW`.
@@ -419,7 +419,7 @@ The tests that earn their keep:
 
 | Test | Guards against |
 |---|---|
-| `mesh.msh` yields **one** object, appearing as `create_mesh`'s child *and* `run_simulation`'s parent | **the exact bug that killed the prototype** |
+| `mesh.msh` yields **one** object, appearing as `create_mesh`'s child *and* `run_simulation`'s parent | **the exact bug that killed the earlier script** |
 | every parent/child key resolves in the registry | dangling links become unshippable |
 | `create_mesh` (job **2**) sorts *before* `run_simulation` (job **1**) | the reversed-job-id trap |
 | exactly 24 negative-duration warnings (12 runs × 2 real steps), none for the synthetic step | **fails loudly the day upstream fixes the bug — which is when we want to know** |
@@ -433,6 +433,9 @@ The tests that earn their keep:
 A single extracted subcrate directory is used as a **second fixture** to exercise the single-run
 (non-aggregate) code path.
 
+A live snakemake → RO-Crate → openBIS integration test is out of scope for this offline suite and
+deferred until the prototype works on the fixture (§11).
+
 ---
 
 ## 11. Phasing
@@ -441,7 +444,7 @@ A single extracted subcrate directory is used as a **second fixture** to exercis
 |---|---|---|
 | **0** | packaging: `pyproject.toml` (with black/isort/pytest config), `src/` layout, entry point, `--help`, the user-facing `README.md`, and the trimmed `tests/test_data/` fixture | no |
 | **1** | **the read side**: reader, parser, hashing, preview, mapping (`ENTRY` + `EXPERIMENTAL_STEP`), planner, `--dry-run` (+`--json`), full offline test suite | **no** |
-| **2** | **the write side**: pybis backend, executor, get-or-create, dataset attach, preflight, resume. First live upload to `playground` under a throwaway project. Retire `test_workflow/upload_all.py` | yes |
+| **2** | **the write side**: pybis backend, executor, get-or-create, dataset attach, preflight, resume. First live upload to `playground` under a throwaway project | yes |
 | **3** | **finalise the datamodel** once the real object types are decided — adopt them in the single `mapping.py`; file the upstream bug reports (inverted per-step timestamps; ask the plugin to add checksums and the resolved shell command to the crate) | — |
 | **4** | *optional*: `provenance.jsonld` via rdflib → units, and as a cross-check on the step ordering; aggregate config/metric `PropertyValue`s → parameter objects | — |
 
@@ -452,6 +455,17 @@ single byte is written to the datastore. Ship and review it before starting Phas
 Each phase (and, within a phase, each self-contained step) is implemented by a **dedicated
 subagent** with a scoped task, and reviewed — passing `pytest`, or the `--dry-run` output —
 before the next step starts.
+
+### End-to-end integration test (deferred)
+
+The basis for all prototype work is the **RO-Crate** produced by
+`snakemake-report-plugin-metadata4ing` — the trimmed crate in `tests/test_data/`, not a live
+workflow, and not the earlier approach of uploading straight from snakemake's private metadata.
+
+Once the prototype uploads the test RO-Crate correctly, add a small **snakemake test workflow**
+that (1) runs, (2) exports its own RO-Crate via the plugin, and (3) is uploaded to openBIS by
+`rocrate2openbis` — a full run → crate → datastore **integration test**. It is deliberately out of
+scope until the prototype is proven on the fixture.
 
 ---
 
