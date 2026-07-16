@@ -7,7 +7,7 @@ name = "rocrate2openbis"
 version = "0.0.1"
 description = "Upload the contents of an RO-Crate into the BAM openBIS datastore."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.13"
 authors = [{ name = "Annika Radermacher" }]
 dependencies = [
     "pybis",

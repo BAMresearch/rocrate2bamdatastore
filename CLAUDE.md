@@ -17,9 +17,10 @@ reviewed (passing `pytest`, or `--dry-run` output) before the next.
 
 ## Commands
 
+All examples use the prebuilt conda env `openbis`
+
 ```bash
-pip install -e ".[dev]"          # editable install + dev tools (needed for pytest — src/ layout)
-# or: conda env create -f env.yml && conda activate openbis   # conda env installs the package too
+conda activate openbis
 
 pytest                                        # full offline suite (no openBIS, no network)
 pytest tests/test_smoke.py::test_help_exits_zero   # a single test
@@ -31,6 +32,12 @@ rocrate2openbis --space 7.7_ARADERMA --project P --dry-run tests/test_data/fenic
 
 python tests/test_data/build_fixture.py       # rebuild the trimmed fixture from the real crate
 ```
+
+## Virtual environment
+
+- **Agents always use `conda activate openbis`** for every Python tool (pre-commit, pytest).
+- Do **not** create or use a local environment. 
+- Humans install via `conda env insatll -f env.yml && conda activate openbis` or `pip install -e .`.
 
 ## Architecture (the big picture)
 
@@ -75,13 +82,64 @@ These are verified in `HANDOVER.md §4` and drive the design:
   (a test enforces this). Timestamps are written as **Europe/Berlin** local time.
 - `ro-crate-metadata.json` / `provenance.*` are read for parsing but **never uploaded**.
 
-## Repo conventions
+## Conventions
 
+### General
 - Remote is `git.bam.de`; **never push to `main`**. Work on a feature branch (the design docs are
   on `ROCrate2openBIS`; Phase 0 is on `phase0-packaging`). Confirm before pushing.
 - `NFDI4IngModelValidationPlatform/` is a **reference-only** clone (gitignored) — do not modify it.
+
+### Implementation plans
+- Structure into logical phases, each isolated and committed on its own.
+- Each phase **requires** review before being declared done and being committed
+- Plan **must** include an instruction to:
+  - (a) spawn a "Lead reviewer" subagent using Sonnet to manage a comprehensive code review (see section Code review below).
+  - (b) commit after **each** phase's review + corrections
+- Ask for clarification if anything is ambiguous before producing the plan.
+- tests need to be passed for each commit
+
+### Code review (Lead reviewer)
+- Sonnet "Lead reviewer" subagent runs `git diff origin/main...HEAD`, categorises changes, spawns Haiku specialist subagents in parallel for relevant domains, then synthesises a unified review.
+- Testing + documentation specialists are almost always involved unless the change is trivial.
+- Lead reviewer **must** read the specialist roster from **`reviewers.md`**.
+
+### Worktree
+- When asked to create one, use `../datastore_onboarding_<featurename>`
+
+### Testing
+- Test files live under `tests/` with names matching `test_*.py`.
 - Test data: the committed fixture `tests/test_data/fenics_rocrate.zip` is a trimmed crate (all
   metadata real, `mesh.msh` / `solution_field_data.zip` stubbed). The real 120 MB crate lives at
   `fenics-aggregate-rocrate/` (gitignored); rebuild the fixture with `build_fixture.py`.
-- Python ≥ 3.10, typed throughout (`from __future__ import annotations`, frozen dataclasses,
-  `typing.Protocol` for seams). black/isort line length 100.
+
+
+### Code Style Guidelines
+
+#### Formatting & imports
+- Line length **100** (Ruff/Black compatible). 4-space indent. Double quotes. Trailing commas in multi-line literals.
+- Ruff/isort `profile = "black"`: stdlib → third-party → local, blank line between groups.
+- `from __future__ import annotations` **only when actually needed** (forward refs, mutually recursive types). On 3.13, `X | Y` and `list[int]` work natively.
+- Use `import datetime as dt`, `import typing` (shortened aliases). Circular-prone imports under `if typing.TYPE_CHECKING:`.
+
+#### Type annotations
+- **Every file does `import typing` at the top** (user requirement).
+- Fully annotate public signatures (`-> None` included).
+- PEP 604 unions (`X | None`, not `Optional[X]`). Lowercase builtin generics (`list[...]`, not `List[...]`).
+- `typing.Self` for self-class returns (3.11+), not `from __future__ import annotations`.
+- Prefer `assert isinstance(x, SomeClass)` for narrowing over `typing.cast(...)`.
+- Prefer `isinstance(x, int | None)` over `x is not None and isinstance(x, int)`.
+- Every `# type: ignore` carries an error code AND a short reason. Bare ignores banned.
+- Class attributes typed in `__init__` or as dataclass fields.
+
+#### Naming
+- Modules/packages `snake_case`. Classes `PascalCase`. Functions/variables `snake_case`. True constants + Enum members `UPPER_SNAKE_CASE`. Private helpers prefixed `_`.
+
+#### Docstrings
+- Google style (`pydocstyle convention = "google"`). Every public module/class/function has one. `Args:` / `Returns:` / `Raises:` where applicable.
+
+#### Error handling
+- Module-level `logger = logging.getLogger(__name__)`.
+- `assert` is fine for internal invariants. **Never** for user-facing validation — raise typed exceptions.
+- No bare `except: pass` — at minimum log and re-raise, or catch a typed exception.
+
+
