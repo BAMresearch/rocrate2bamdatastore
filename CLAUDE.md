@@ -9,11 +9,21 @@ of a computational-workflow run) into the BAM **openBIS** datastore via `pybis`.
 is the one produced by the Snakemake report plugin `snakemake-report-plugin-metadata4ing`, so any
 Snakemake workflow that enables that reporter is uploadable with no workflow-specific code.
 
-**Status: prototype under active construction.** Phase 0 (packaging) is done; the upload pipeline
-is being built phase by phase. **`IMPLEMENTATION_PLAN.md` is the authoritative design and
-`HANDOVER.md` records the findings behind it — read both before writing pipeline code.** The plan's
-§11 phasing table is the roadmap; the intent is that each phase/step is implemented on a branch and
-reviewed (passing `pytest`, or `--dry-run` output) before the next.
+**Status: prototype under active construction.** Done so far:
+- **Phase 0** (packaging) — `pyproject.toml`, `src/` layout, entry point, trimmed test fixture.
+- **Phase 1** (the read side) — `crate/` (reader + parser), `plan/` (planner + spec/`check_integrity`
+  + naming + render), `mapping.py`, `util/` (hashing, preview, Berlin timestamps), and
+  `--dry-run` / `--dry-run --json` wired through the CLI. Full offline `pytest` suite (46 tests).
+  Reviewed by the Sonnet lead reviewer and committed on branch **`phase1-read-side`**.
+
+**Next: Phase 2** (the write side) — `backend/pybis_backend.py`, `backend/fake_backend.py`,
+`executor.py`, `mapping.preflight`, get-or-create/resume, and the first live upload. Those modules
+(`executor.py`, `backend/`) **do not exist yet** — the architecture below describes the end state.
+
+**`IMPLEMENTATION_PLAN.md` is the authoritative design and `HANDOVER.md` records the findings behind
+it — read both before writing pipeline code.** The plan's §11 phasing table is the roadmap; each
+phase/step is implemented on a branch and reviewed (passing `pytest`, or `--dry-run` output) before
+the next.
 
 ## Commands
 
@@ -37,7 +47,7 @@ python tests/test_data/build_fixture.py       # rebuild the trimmed fixture from
 
 - **Agents always use `conda activate openbis`** for every Python tool (pre-commit, pytest).
 - Do **not** create or use a local environment. 
-- Humans install via `conda env insatll -f env.yml && conda activate openbis` or `pip install -e .`.
+- Humans install via `conda env create -f env.yml && conda activate openbis` or `pip install -e .`.
 
 ## Architecture (the big picture)
 
@@ -86,8 +96,12 @@ These are verified in `HANDOVER.md §4` and drive the design:
 
 ### General
 - Remote is `git.bam.de`; **never push to `main`**. Work on a feature branch (the design docs are
-  on `ROCrate2openBIS`; Phase 0 is on `phase0-packaging`). Confirm before pushing.
+  on `ROCrate2openBIS`; Phase 0 is on `phase0-packaging`, Phase 1 on `phase1-read-side`). Confirm
+  before pushing.
 - `NFDI4IngModelValidationPlatform/` is a **reference-only** clone (gitignored) — do not modify it.
+  `black`/`isort` are configured (`pyproject.toml`) to skip it, so `black . && isort .` is safe;
+  it is a nested git repo, so if it ever gets touched, restore it with
+  `git -C NFDI4IngModelValidationPlatform checkout -- .`.
 
 ### Implementation plans
 - Structure into logical phases, each isolated and committed on its own.
