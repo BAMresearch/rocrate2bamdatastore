@@ -12,7 +12,7 @@ into a design.
 
 ## 1. Why we are doing this
 
-The current uploader, `test_workflow/upload_all.py`, reads **snakemake's private metadata**
+The current uploader, `test_workflow/upload_all.py` (branch `testing`), reads **snakemake's private metadata**
 (`.snakemake/metadata/*.json`). That ties us to snakemake, and to a format with a crippling gap:
 **it records a rule's inputs but not its outputs.** The script works around this with a
 hand-maintained dictionary:
@@ -242,7 +242,7 @@ units are wanted.
 
 ## 5. The prototype's fatal bug
 
-`test_workflow/upload_all.py` writes the object name as the **full relative path**:
+`test_workflow/upload_all.py` (branch `testing`) writes the object name as the **full relative path**:
 
 ```python
 sample_props = {"$name": input_file, ...}          # e.g. "tests/mesh_5/output_sim.yaml"
@@ -305,7 +305,7 @@ until after the prototype**. See `IMPLEMENTATION_PLAN.md` §5–§6.
 
 ### The intended replacement is already drafted
 
-`trying/test_bammasterdata.ipynb` defines the target types via `bam_masterdata`:
+`trying/test_bammasterdata.ipynb` (branch `testing`) defines the target types via `bam_masterdata`:
 
 | Type | Properties |
 |---|---|
@@ -334,8 +334,8 @@ created:
 | What | Where |
 |---|---|
 | Test artifact | `fenics-aggregate-rocrate/fenics_rocrate.zip` |
-| Prototype being replaced | `test_workflow/upload_all.py`, `example_md2ds.ipynb` |
-| Drafted future object types | `trying/test_bammasterdata.ipynb` |
+| Prototype being replaced | `test_workflow/upload_all.py`, `example_md2ds.ipynb` (branch `testing`) |
+| Drafted future object types | `trying/test_bammasterdata.ipynb` (branch `testing`) |
 | Provenance-query examples | `example_tracability.ipynb` (branch `onboarding`) |
 | The plugin | https://github.com/izus-fokus/snakemake-report-plugin-metadata4ing |
 | Profile the crate conforms to | https://w3id.org/ro/wfrun/provenance/0.5 |

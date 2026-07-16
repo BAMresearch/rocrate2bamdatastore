@@ -210,7 +210,7 @@ two seconds rather than 1.4 GB in.
 
 ### `EXPERIMENTAL_STEP` — a rule / computation
 
-Property set confirmed against `trying/test_bammasterdata.ipynb`
+Property set confirmed against `trying/test_bammasterdata.ipynb` (branch `testing`)
 (`name, show_in_project_overview, finished_flag, start_date, end_date, …, notes, …`).
 
 | Property | Value |
