@@ -3,7 +3,7 @@
 A python module that uploads the contents of an RO-Crate into the BAM openBIS datastore.
 
 Read [`HANDOVER.md`](HANDOVER.md) first — it establishes the facts this design is built on. This
-document is a **proposal, not code**; nothing here has been implemented yet.
+document is a **proposal, not code**; implementation ongoging; **implementation status** Phase 0-1 are built
 
 ```
 rocrate2openbis --space 7.7_ARADERMA --project MY_PROJECT path/to/crate.zip
@@ -116,16 +116,12 @@ structure rather than something you discover mid-upload.
 
 ## 3a. Conventions, tooling & process
 
+Read [`CLAUDE.md`](CLAUDE.md) for further conventions
+
 - **Packaging — `pyproject.toml`.** Does not exist in the repo yet; created in Phase 0
-  (setuptools, `src/` layout, `requires-python >= 3.10`, console_script `rocrate2openbis`).
+  (setuptools, `src/` layout, `requires-python >= 3.13`, console_script `rocrate2openbis`).
   Runtime deps `pybis` + `PyYAML`; dev extras `pytest`, `black`, `isort`. `env.yml` already lists
   `black`/`isort`; `pyproject.toml` is the source of truth for the package and its tool config.
-- **Typing — used as much as possible.** Type hints on every function, method and dataclass;
-  `from __future__ import annotations`; frozen dataclasses for the parsed model; `typing.Protocol`
-  for the `Mapping` and `Backend` seams. The code targets a clean type-checker pass (a `mypy`
-  config is optional).
-- **Formatting — black + isort**, configured in `pyproject.toml` (`[tool.black]`,
-  `[tool.isort] profile = "black"`), run before every commit.
 - **Tests — pytest.** They live in `tests/` and run with `pytest` from the repo root. All Phase-1
   tests are offline — no pybis, no server (§10).
 - **Test data — a trimmed fixture in `tests/test_data/`.** The real crate
@@ -136,7 +132,7 @@ structure rather than something you discover mid-upload.
   (`solution_field_data.zip`, `mesh.msh`) are replaced with tiny stubs — a few hundred KB total,
   exercising all tested behaviour. A committed `tests/test_data/build_fixture.py` reproduces the
   fixture from the real crate. The real 120 MB crate stays untracked (`.gitignore`) for Phase-2
-  live runs.
+  live runs. the stubs must be **per-run-unique**
 - **README — user-facing.** `README.md` documents install, `rocrate2openbis --space … --project …
   crate.zip`, `--dry-run`, `--on-missing-file`, a worked example against the fixture, and points
   to `HANDOVER.md` / this file for the design.
