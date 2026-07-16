@@ -121,10 +121,18 @@ These are verified in `HANDOVER.md §4` and drive the design:
 - When asked to create one, use `../datastore_onboarding_<featurename>`
 
 ### Testing
-- Test files live under `tests/` with names matching `test_*.py`.
+- Test files live under `tests/` with names matching `test_*.py`. Run `pytest` from the repo root.
+- The suite is **fully offline** — no pybis, no server, no credentials. This holds because `pybis`
+  is imported only inside `backend/pybis_backend.py` (Phase 2); keep it that way.
 - Test data: the committed fixture `tests/test_data/fenics_rocrate.zip` is a trimmed crate (all
   metadata real, `mesh.msh` / `solution_field_data.zip` stubbed). The real 120 MB crate lives at
   `fenics-aggregate-rocrate/` (gitignored); rebuild the fixture with `build_fixture.py`.
+- **Fixture stubs must stay per-run-unique.** In the real crate `mesh.msh` /
+  `solution_field_data.zip` differ for every run, so `build_fixture.py` embeds the run key in each
+  stub. Identical stubs would make the SHA-256 dedup wrongly hoist them into `WORKFLOW` and
+  silently break the per-run-payload tests.
+- A single extracted subcrate directory is used as a **second fixture** to exercise the single-run
+  (non-aggregate) code path.
 
 
 ### Code Style Guidelines

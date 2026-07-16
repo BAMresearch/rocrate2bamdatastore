@@ -2,8 +2,13 @@
 
 A python module that uploads the contents of an RO-Crate into the BAM openBIS datastore.
 
-Read [`HANDOVER.md`](HANDOVER.md) first — it establishes the facts this design is built on. This
-document is a **proposal, not code**; implementation ongoging; **implementation status** Phase 0-1 are built
+Read [`HANDOVER.md`](HANDOVER.md) first — it establishes the facts this design is built on.
+
+**Implementation status (see §11).** This document is the authoritative design; implementation is
+ongoing. **Phase 0** (packaging) and **Phase 1** (the read side: `crate/`, `plan/`, `mapping.py`,
+`util/`, `--dry-run`) are **built and committed** (branch `phase1-read-side`, full offline `pytest`
+suite). **Phase 2** (the write side: `backend/`, `executor.py`, `mapping.preflight`, live upload)
+is **not started** — sections describing it are the design intent, not existing code.
 
 ```
 rocrate2openbis --space 7.7_ARADERMA --project MY_PROJECT path/to/crate.zip
@@ -56,33 +61,41 @@ Why it is worth the extra layer:
 
 ## 3. Layout
 
+Built in Phases 0–1 unless marked `[Phase 2]`.
+
 ```
-pyproject.toml                     # NEW — console_script `rocrate2openbis`. No packaging exists today.
+pyproject.toml                     # console_script `rocrate2openbis`, black/isort/pytest config
 src/rocrate2openbis/
-  cli.py                           # argparse + getpass. No business logic.
+  cli.py                           # argparse (+ getpass in Phase 2). No business logic.
   crate/
     reader.py                      # zip|dir → tempdir; generic nested-crate detection
-    model.py                       # frozen dataclasses: Crate, Run, FileEntity, Step, Tool, Parameter
+    jsonld.py                      # tiny @graph helpers (index_by_id, @type/@id dereference)
+    model.py                       # frozen dataclasses: Crate, Run, FileEntity, Step, Tool
     parser.py                      # @graph → model; dependency-based step ordering
   mapping.py                       # ← the one module that names ENTRY / EXPERIMENTAL_STEP + properties
   plan/
     spec.py                        # ObjectSpec / CollectionSpec / DatasetSpec / UploadPlan
-    planner.py                     # Crate + Mapping → UploadPlan   (pure; no network)
+    planner.py                     # Crate → UploadPlan   (pure; no network)
     naming.py                      # openBIS code sanitisation
     render.py                      # plan → text / JSON  (the --dry-run output)
-  backend/
-    base.py                        # ← Backend Protocol
-    pybis_backend.py               # the only module that imports pybis
-    fake_backend.py                # in-memory, for tests
-  executor.py                      # UploadPlan + Backend → writes; get-or-create; resume
+  backend/                         # [Phase 2]
+    base.py                        # [Phase 2] ← Backend Protocol
+    pybis_backend.py               # [Phase 2] the only module that imports pybis
+    fake_backend.py                # [Phase 2] in-memory, for tests
+  executor.py                      # [Phase 2] UploadPlan + Backend → writes; get-or-create; resume
   util/
     hashing.py                     # streaming SHA-256 — the dedup key
     preview.py                     # yaml/json preview, size-capped
+    timestamps.py                  # naive crate strings → Europe/Berlin; parse-only for warnings
 README.md                          # user-facing guide (install + usage)
 tests/
   test_data/                       # the trimmed crate fixture (+ build_fixture.py)
   ...                              # offline tests, run with pytest
 ```
+
+`crate/model.py` deliberately has **no `Parameter` dataclass** — aggregate config/metric
+`PropertyValue`s are Phase 4 (§11). The synthetic `benchmark` step and the `Tool` list cover what
+Phase 1 needs.
 
 **Dependencies: `pybis` + `PyYAML`. Nothing else.**
 
@@ -116,29 +129,12 @@ structure rather than something you discover mid-upload.
 
 ## 3a. Conventions, tooling & process
 
-Read [`CLAUDE.md`](CLAUDE.md) for further conventions
-
-- **Packaging — `pyproject.toml`.** Does not exist in the repo yet; created in Phase 0
-  (setuptools, `src/` layout, `requires-python >= 3.13`, console_script `rocrate2openbis`).
-  Runtime deps `pybis` + `PyYAML`; dev extras `pytest`, `black`, `isort`. `env.yml` already lists
-  `black`/`isort`; `pyproject.toml` is the source of truth for the package and its tool config.
-- **Tests — pytest.** They live in `tests/` and run with `pytest` from the repo root. All Phase-1
-  tests are offline — no pybis, no server (§10).
-- **Test data — a trimmed fixture in `tests/test_data/`.** The real crate
-  (`fenics-aggregate-rocrate/fenics_rocrate.zip`) is **120 MB**, too heavy to commit. A trimmed
-  fixture is committed instead: the full 12-run nested structure and **all metadata kept real**
-  (every `ro-crate-metadata.json`, `Snakefile`, `create_mesh.py`, `run_simulation.py`,
-  `parameters_*.json`, `solution_metrics.json`, `provenance.*`), while the bulky payloads
-  (`solution_field_data.zip`, `mesh.msh`) are replaced with tiny stubs — a few hundred KB total,
-  exercising all tested behaviour. A committed `tests/test_data/build_fixture.py` reproduces the
-  fixture from the real crate. The real 120 MB crate stays untracked (`.gitignore`) for Phase-2
-  live runs. the stubs must be **per-run-unique**
-- **README — user-facing.** `README.md` documents install, `rocrate2openbis --space … --project …
-  crate.zip`, `--dry-run`, `--on-missing-file`, a worked example against the fixture, and points
-  to `HANDOVER.md` / this file for the design.
-- **Implementation process — step-wise via subagents.** The build follows the §11 phases; each
-  step is delegated to a dedicated subagent with a scoped task, and reviewed (passing `pytest`, or
-  the `--dry-run` output) before the next step starts.
+**Conventions live in [`CLAUDE.md`](CLAUDE.md), not here** — packaging/tooling, code style, typing,
+the test layout and fixture rules, and the phase/review process (each phase built on a branch,
+reviewed by the Sonnet lead reviewer per `reviewers.md`, then committed). This document is the
+*design*; `CLAUDE.md` is *how we work*. The only tooling facts load-bearing for the design are the
+dependency choice (`pybis` + `PyYAML`, nothing else — §3) and that the whole suite runs offline
+(§10).
 
 ---
 
@@ -364,6 +360,12 @@ collection `RUN_1_1` — and every write is get-or-create by that code.
 `--dry-run` is a *backend*, not an `if` scattered through the code. The CLI short-circuits before
 constructing `Openbis` and before `getpass`.
 
+The block below is **schematic** — it sketches the layout and the load-bearing annotations against
+the full 120 MB crate. The as-built output differs in cosmetic details (the real aggregate's profile
+is `0.4`; the fixture's stubbed sizes are tiny; timestamps carry the `+02:00` offset). The exact,
+current rendering is whatever `rocrate2openbis --dry-run tests/test_data/fenics_rocrate.zip` prints;
+`--dry-run --json` is the machine-readable form the tests assert on.
+
 ```
 $ rocrate2openbis --space 7.7_ARADERMA --project MY_PROJECT --dry-run fenics_rocrate.zip
 
@@ -408,8 +410,8 @@ WARNINGS  24  negative step duration (upstream: snakemake-report-plugin-metadata
 ## 10. Testing
 
 Run with **`pytest`** from the repo root. All tests are offline, against the trimmed crate fixture
-in `tests/test_data/` (§3a). `pybis` is imported only inside `backend/pybis_backend.py`, so the
-suite runs with no server and no credentials.
+in `tests/test_data/` (fixture rules in `CLAUDE.md` → Testing). `pybis` is imported only inside
+`backend/pybis_backend.py`, so the suite runs with no server and no credentials.
 
 The tests that earn their keep:
 
@@ -423,11 +425,13 @@ The tests that earn their keep:
 | the Snakefile ENTRY is a parent of both script ENTRYs | the linking topology |
 | the model `Step` keeps `startTime` / `endTime` verbatim and has no `duration`; the mapping localizes them to Europe/Berlin (`+02:00` for the June runs) on `start_date` / `end_date` | timestamp handling, timezone, and silent bogus durations |
 | the parser source contains no `"Fenics"` / hardcoded folder names | genericity, mechanically enforced |
-| running the plan twice against the fake backend creates 0 objects the second time | idempotency |
-| a crate declaring a file absent from the zip emits a `MISSING_FILE` warning; `--on-missing-file fail` aborts, `skip` continues without that dataset | the missing-file policy |
+| a same-basename, different-content pair within one run makes the planner raise (not silently overwrite) | file-code collisions become unshippable |
+| a crate declaring a file absent from the zip emits a `MISSING_FILE` warning; the object is still created (no dataset, links intact) | the planner side of the missing-file policy |
+| *[Phase 2]* running the plan twice against the fake backend creates 0 objects the second time | idempotency (needs the executor + fake backend) |
+| *[Phase 2]* `--on-missing-file fail` aborts, `skip` continues without that dataset | the executor-side missing-file policy |
 
-A single extracted subcrate directory is used as a **second fixture** to exercise the single-run
-(non-aggregate) code path.
+Phase 1 implements every non-`[Phase 2]` row above (offline suite, currently 46 tests). The
+single-run (non-aggregate) code path is exercised with a second fixture (see `CLAUDE.md` → Testing).
 
 A live snakemake → RO-Crate → openBIS integration test is out of scope for this offline suite and
 deferred until the prototype works on the fixture (§11).
