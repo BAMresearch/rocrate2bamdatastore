@@ -4,13 +4,16 @@ Nothing outside this module mentions ``ENTRY``, ``EXPERIMENTAL_STEP``, ``$name``
 That is what makes adopting the final datamodel — decided after the prototype — a one-file change
 (IMPLEMENTATION_PLAN.md §5). Today: files → ``ENTRY``, rules → ``EXPERIMENTAL_STEP``.
 
-``preflight`` (verifying the types/properties exist on the live instance before uploading) needs a
-backend and lands with the executor in Phase 2.
+:func:`preflight` verifies these types (and the step's date/flag properties) actually exist on the
+instance **before a single byte is uploaded**, so a datamodel mismatch fails in two seconds.
 """
 
 import typing
 
 from rocrate2openbis.util import timestamps
+
+if typing.TYPE_CHECKING:
+    from rocrate2openbis.backend.base import Backend
 
 # Object / collection / dataset types.
 ENTRY_TYPE: typing.Final[str] = "ENTRY"
@@ -29,6 +32,51 @@ START_DATE: typing.Final[str] = "start_date"
 END_DATE: typing.Final[str] = "end_date"
 FINISHED_FLAG: typing.Final[str] = "finished_flag"
 NOTES: typing.Final[str] = "notes"
+
+# Object types that must exist on the instance, each → the property codes preflight insists are
+# assigned. The ENTRY ``$``-properties are openBIS built-ins (present on every object), so only the
+# type's existence is checked there. For the step we list every property ``step_properties`` writes
+# unconditionally (``name`` and ``notes`` are always set — ``_step_notes`` always emits at least the
+# action id), so preflight fails fast rather than mid-upload if any of them is missing.
+_REQUIRED_TYPES: typing.Final[dict[str, set[str]]] = {
+    ENTRY_TYPE: set(),
+    STEP_TYPE: {STEP_NAME, START_DATE, END_DATE, FINISHED_FLAG, NOTES},
+}
+
+
+class PreflightError(Exception):
+    """The instance's datamodel does not match what the mapping needs (missing type/property)."""
+
+
+def _normalise_property_code(code: str) -> str:
+    """Normalise a property code for comparison: strip a leading ``$``, upper-case."""
+    return code.lstrip("$").upper()
+
+
+def preflight(backend: "Backend") -> None:
+    """Verify the instance has the object types and step properties the mapping writes.
+
+    Runs before the executor touches anything, so a datamodel mismatch fails fast rather than
+    part-way through a large upload.
+
+    Args:
+        backend: The backend to introspect (any :class:`~rocrate2openbis.backend.base.Backend`).
+
+    Raises:
+        PreflightError: If any required object type is absent, or a required property is not
+            assigned to its type. All problems are collected into one message.
+    """
+    problems: list[str] = []
+    for type_code, required_properties in _REQUIRED_TYPES.items():
+        if not backend.object_type_exists(type_code):
+            problems.append(f"object type {type_code!r} does not exist on the instance")
+            continue
+        assigned = {_normalise_property_code(p) for p in backend.assigned_property_codes(type_code)}
+        for prop in sorted(required_properties):
+            if _normalise_property_code(prop) not in assigned:
+                problems.append(f"property {prop!r} is not assigned to object type {type_code!r}")
+    if problems:
+        raise PreflightError("; ".join(problems))
 
 
 def entry_properties(
