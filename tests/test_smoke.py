@@ -1,15 +1,14 @@
-"""Phase 0 smoke tests: the package imports, the CLI parses, the fixture is a nested crate."""
-
-from __future__ import annotations
+"""Smoke tests: the package imports, the CLI parses, the fixture is a nested crate."""
 
 import io
+import pathlib
+import typing
 import zipfile
-from pathlib import Path
 
 import pytest
 
 from rocrate2openbis import __version__
-from rocrate2openbis.cli import build_parser, main
+from rocrate2openbis.cli import build_parser
 
 
 def test_version_is_nonempty_str() -> None:
@@ -33,12 +32,7 @@ def test_help_exits_zero() -> None:
     assert exc.value.code == 0
 
 
-def test_main_scaffold_returns_nonzero() -> None:
-    # Phase 0 scaffold: main() parses but the pipeline is not implemented yet.
-    assert main(["crate.zip", "--space", "S", "--project", "P", "--dry-run"]) == 1
-
-
-def test_fixture_is_a_nested_crate(crate_zip: Path) -> None:
+def test_fixture_is_a_nested_crate(crate_zip: pathlib.Path) -> None:
     with zipfile.ZipFile(crate_zip) as zf:
         names = zf.namelist()
         assert "ro-crate-metadata.json" in names

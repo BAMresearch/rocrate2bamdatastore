@@ -26,10 +26,13 @@ where = ["src"]
 [tool.black]
 line-length = 100
 target-version = ["py310"]
+# The NFDI clone is reference-only (do not modify); the crate dirs hold no source we format.
+extend-exclude = '''/(NFDI4IngModelValidationPlatform|fenics-aggregate-rocrate|fenics_rocrate)/'''
 
 [tool.isort]
 profile = "black"
 line_length = 100
+extend_skip_glob = ["NFDI4IngModelValidationPlatform/*", "fenics-aggregate-rocrate/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

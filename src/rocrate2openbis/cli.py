@@ -1,16 +1,20 @@
 """Command-line entry point.
 
-Phase 0 provides the argument surface and ``--help`` / ``--version`` only. The upload pipeline
-(reader → parser → planner → executor) is built in Phases 1–2; see IMPLEMENTATION_PLAN.md.
+Phase 1 implements the **read side**: parse a crate, build the :class:`UploadPlan`, and print it
+(``--dry-run``, optionally ``--json``). ``--dry-run`` never contacts openBIS and never prompts. The
+write side (a real upload) lands in Phase 2; see IMPLEMENTATION_PLAN.md.
 """
 
-from __future__ import annotations
-
 import argparse
+import pathlib
 import sys
+import typing
 from collections.abc import Sequence
 
 from rocrate2openbis import __version__
+from rocrate2openbis.crate import parser as crate_parser
+from rocrate2openbis.crate import reader
+from rocrate2openbis.plan import planner, render, spec
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -60,15 +64,40 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _build_plan_output(args: argparse.Namespace) -> str:
+    """Parse the crate, build the plan, and render it to text or JSON."""
+    crate_path = pathlib.Path(args.crate)
+    with reader.open_crate(crate_path) as raw:
+        crate = crate_parser.parse(raw)
+        plan = planner.build_plan(
+            crate, space=args.space, project=args.project, crate_name=crate_path.name
+        )
+        return render.render_json(plan) if args.json else render.render_text(plan)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse arguments and run. Returns the process exit code."""
-    build_parser().parse_args(argv)
-    print(
-        f"rocrate2openbis {__version__}: packaging scaffold only — the upload pipeline is not "
-        "implemented yet (see IMPLEMENTATION_PLAN.md, Phases 1–2).",
-        file=sys.stderr,
-    )
-    return 1
+    args = build_parser().parse_args(argv)
+
+    if not args.dry_run:
+        print(
+            "rocrate2openbis: the upload (write side) lands in Phase 2. Re-run with --dry-run to "
+            "build and inspect the plan (see IMPLEMENTATION_PLAN.md).",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        output = _build_plan_output(args)
+    except reader.CrateError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except spec.PlanError as exc:
+        print(f"error: plan integrity check failed: {exc}", file=sys.stderr)
+        return 2
+
+    print(output)
+    return 0
 
 
 if __name__ == "__main__":
