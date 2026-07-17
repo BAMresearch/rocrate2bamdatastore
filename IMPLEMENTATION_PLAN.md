@@ -4,11 +4,13 @@ A python module that uploads the contents of an RO-Crate into the BAM openBIS da
 
 Read [`HANDOVER.md`](HANDOVER.md) first — it establishes the facts this design is built on.
 
-**Implementation status (see §11).** This document is the authoritative design; implementation is
-ongoing. **Phase 0** (packaging) and **Phase 1** (the read side: `crate/`, `plan/`, `mapping.py`,
-`util/`, `--dry-run`) are **built and committed** (branch `phase1-read-side`, full offline `pytest`
-suite). **Phase 2** (the write side: `backend/`, `executor.py`, `mapping.preflight`, live upload)
-is **not started** — sections describing it are the design intent, not existing code.
+**Implementation status (see §11).** This document is the authoritative design. **Phases 0–2 are
+built and committed** (branch `phase2-write-side`): the read side (`crate/`, `plan/`, `mapping.py`,
+`util/`, `--dry-run`) and the write side (`backend/`, `executor.py`, `mapping.preflight`, the upload
+CLI). The full offline `pytest` suite passes, and the write path is **verified end-to-end against
+`playground`** — collections, ENTRYs + datasets, EXPERIMENTAL_STEPs, and the parent/child chain (see
+§5a for the instance facts that live run surfaced). **Phase 3** (adopt the final datamodel once it
+exists — a one-file change in `mapping.py`) and the upstream bug reports remain.
 
 ```
 rocrate2openbis --space 7.7_ARADERMA --project MY_PROJECT path/to/crate.zip
@@ -207,9 +209,9 @@ Property set confirmed against `trying/test_bammasterdata.ipynb` (branch `testin
 
 | Property | Value |
 |---|---|
-| `name` | the rule name (`create_mesh`) |
-| `start_date` | the `CreateAction`'s `startTime`, verbatim from the crate |
-| `end_date` | the `CreateAction`'s `endTime`, verbatim |
+| `$name` | the rule name (`create_mesh`) — the built-in title property (**not** a plain `name`; confirmed live, §5a) |
+| `start_date` | the `CreateAction`'s `startTime`, localized (§12) |
+| `end_date` | the `CreateAction`'s `endTime`, localized (§12) |
 | `finished_flag` | `true` |
 | `notes` *(optional)* | software/tool list + the RO-Crate action id + the negative-duration note |
 
@@ -217,8 +219,8 @@ Notes on this choice:
 
 - `start_date` / `end_date` are **TIMESTAMP** in standard ELN-LIMS. The crate strings are naive
   (no timezone); we interpret them as **Europe/Berlin local time** and attach the DST-correct
-  offset via `zoneinfo` (so the June runs get `+02:00`). First implementation step: confirm the
-  exact accepted timestamp string format against `playground`.
+  offset via `zoneinfo` (so the June runs get `+02:00`), formatted as `%Y-%m-%d %H:%M:%S %z` —
+  the one form openBIS keeps the offset for (confirmed live; §12).
 - The inverted-timestamp bug (HANDOVER §4.2) simply shows up as `end_date < start_date`. It is
   *surfaced*, never turned into a bogus computed duration.
 - This replaces the earlier `TASK` stand-in and **removes the dummy `responsible_person` /
@@ -232,6 +234,24 @@ subsystem from the design.
 
 The final object types are decided after the prototype; because only this module names types and
 properties, adopting them touches nothing else.
+
+### 5a. Instance-specific facts confirmed by the Phase 2 live run
+
+The offline suite (a fake backend) cannot model these; the first `playground` upload surfaced them,
+and each is now handled in the code (see the `Phase 2 live fixes` commit). They are the things to
+re-check if the target instance or datamodel changes:
+
+- **Codes are upper-cased.** openBIS canonicalises space/project/collection/object codes to upper
+  case. The CLI upper-cases `--space` / `--project`; object/collection codes are already upper
+  (`naming.py`). A lower-case project otherwise creates the collections but then no sample attaches.
+- **Samples are project-level.** This instance stores samples as `/space/project/code`, not
+  `/space/code`. The `Backend` protocol threads `project` through every sample-addressing call.
+- **`EXPERIMENTAL_STEP` title is `$name`.** The type has no plain `name` property (preflight's
+  `$`-stripping normalisation hid this; the literal code matters at write time).
+- **BOOLEAN properties need real bools.** `$show_in_project_overview` / `finished_flag` are
+  BOOLEAN; the string `"false"` is rejected. `mapping.to_backend_properties` converts them at the
+  pybis boundary (the plan stays string-typed and serialisable).
+- **TIMESTAMP format** — see §12.
 
 ---
 
@@ -475,14 +495,17 @@ The earlier open questions are now decided:
 
 1. **Timestamps → Europe/Berlin.** The crate's naive `startTime` / `endTime` are interpreted as
    Berlin local time, DST-correct offset attached via `zoneinfo` (June runs → `+02:00`), and
-   written to `EXPERIMENTAL_STEP.start_date` / `end_date`. The exact string format accepted by
-   `start_date` / `end_date` is confirmed against `playground` as the first implementation step.
+   written to `EXPERIMENTAL_STEP.start_date` / `end_date`. **Format confirmed live (Phase 2):**
+   openBIS/pybis only keep the offset for `"%Y-%m-%d %H:%M:%S %z"` (e.g. `2026-06-30 18:59:12 +0200`)
+   — any other form (ISO offset with a colon, or sub-second precision) makes pybis silently drop the
+   timezone. `util/timestamps.localize_berlin` emits exactly that; microseconds are dropped (openBIS
+   `TIMESTAMP` has none), but the model keeps the verbatim string so the negative-duration warning
+   still fires.
 2. **Snakefile linking → parent of the script ENTRYs** (§6).
 3. **Missing files → warn and stop.** The user decides whether to fail or continue without the
    missing file's upload (`--on-missing-file ask|fail|skip`, default `ask`; §8).
 4. **Crate metadata/provenance files → never uploaded.** `ro-crate-metadata.json`,
    `provenance.jsonld`, `provenance.ttl` (aggregate and per-run) are read for parsing only (§7).
 
-One item stays genuinely open and is a five-minute check at the start of Phase 2, not a blocker:
-confirming the precise timestamp string `EXPERIMENTAL_STEP.start_date` / `end_date` will accept on
-the live instance.
+All open questions are now resolved; the Phase 2 live run against `playground` confirmed the whole
+write path (see §5a for the instance-specific facts it surfaced).

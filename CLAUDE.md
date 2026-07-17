@@ -9,16 +9,24 @@ of a computational-workflow run) into the BAM **openBIS** datastore via `pybis`.
 is the one produced by the Snakemake report plugin `snakemake-report-plugin-metadata4ing`, so any
 Snakemake workflow that enables that reporter is uploadable with no workflow-specific code.
 
-**Status: prototype under active construction.** Done so far:
+**Status: prototype — read and write paths working.** Done so far:
 - **Phase 0** (packaging) — `pyproject.toml`, `src/` layout, entry point, trimmed test fixture.
 - **Phase 1** (the read side) — `crate/` (reader + parser), `plan/` (planner + spec/`check_integrity`
   + naming + render), `mapping.py`, `util/` (hashing, preview, Berlin timestamps), and
-  `--dry-run` / `--dry-run --json` wired through the CLI. Full offline `pytest` suite (46 tests).
-  Reviewed by the Sonnet lead reviewer and committed on branch **`phase1-read-side`**.
+  `--dry-run` / `--dry-run --json` wired through the CLI.
+- **Phase 2** (the write side) — `backend/` (Backend Protocol, in-memory fake, pybis backend),
+  `executor.py` (get-or-create/resume, one-sided links, continue-on-error), `mapping.preflight`,
+  and the upload CLI. **Verified end-to-end against `playground`** (collections, ENTRYs + datasets,
+  EXPERIMENTAL_STEPs, parent/child chain). See IMPLEMENTATION_PLAN.md §5a for the openBIS
+  instance-specific facts the live run pinned down (upper-case codes, project-level sample
+  identifiers, `$name` step title, BOOLEAN props as real bools, the `%Y-%m-%d %H:%M:%S %z` timestamp).
 
-**Next: Phase 2** (the write side) — `backend/pybis_backend.py`, `backend/fake_backend.py`,
-`executor.py`, `mapping.preflight`, get-or-create/resume, and the first live upload. Those modules
-(`executor.py`, `backend/`) **do not exist yet** — the architecture below describes the end state.
+Both phases reviewed by the Sonnet lead reviewer; committed on branch **`phase2-write-side`**. Full
+offline `pytest` suite (73 tests), still no `pybis` import.
+
+**Next: Phase 3** — adopt the final openBIS datamodel once it is decided (a one-file change in
+`mapping.py`), and file the upstream bug reports (inverted per-step timestamps; ask the plugin for
+checksums + the resolved shell command).
 
 **`IMPLEMENTATION_PLAN.md` is the authoritative design and `HANDOVER.md` records the findings behind
 it — read both before writing pipeline code.** The plan's §11 phasing table is the roadmap; each
