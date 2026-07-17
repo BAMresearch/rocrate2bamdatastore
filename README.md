@@ -7,9 +7,10 @@ The crate is the one produced by the Snakemake report plugin
 [`snakemake-report-plugin-metadata4ing`](https://github.com/izus-fokus/snakemake-report-plugin-metadata4ing),
 so any Snakemake workflow that enables that reporter can be uploaded with no workflow-specific code.
 
-> **Status: work in progress.** This is a prototype. Phase 0 (packaging) is in place; the upload
-> pipeline (Phases 1–2) is being built. See [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) for
-> the design and [`HANDOVER.md`](HANDOVER.md) for the findings behind it.
+> **Status: prototype, read and write paths working.** Phases 0–2 are built; the upload has been
+> verified end-to-end against the `playground` instance. See
+> [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) for the design and
+> [`HANDOVER.md`](HANDOVER.md) for the findings behind it.
 
 ## Install
 
@@ -42,6 +43,20 @@ Preview what *would* be uploaded, without contacting openBIS:
 rocrate2openbis --space 7.7_ARADERMA --project MY_PROJECT --dry-run path/to/crate.zip
 ```
 
+### Re-running is safe (idempotent)
+
+Every object gets a **deterministic code** derived from the crate (`FILE_1_1_MESH_MSH`,
+`STEP_1_1_CREATE_MESH`, collection `RUN_1_1`), which gives it a stable openBIS identifier
+`/SPACE/PROJECT/CODE`. Before creating anything, the tool looks that identifier up exactly:
+
+> **If an object — or its dataset — with the same `/space/project/code` already exists, it is not
+> created or re-uploaded.** It is found and skipped.
+
+So re-running the same command is a no-op, and an interrupted upload **resumes**: objects and
+datasets already written are skipped and only the missing ones are created. (openBIS upper-cases all
+codes and object codes are unique per *space*, so the space/project you pass are normalised to upper
+case and the run key is part of every code.)
+
 ### Options
 
 | Option | Meaning |
@@ -52,6 +67,7 @@ rocrate2openbis --space 7.7_ARADERMA --project MY_PROJECT --dry-run path/to/crat
 | `--on-missing-file {ask,fail,skip}` | a file declared in the crate is absent from the zip (default `ask`) |
 | `--upload-subcrate-zips` | also upload the aggregate's nested subcrate zips (off; doubles storage) |
 | `--fail-fast` | stop at the first failing run (default: continue and report) |
+| `-v`, `--verbose` | DEBUG logging: full tracebacks and pybis/HTTP detail |
 
 ## Development
 
