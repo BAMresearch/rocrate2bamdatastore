@@ -38,8 +38,11 @@ class Backend(typing.Protocol):
         ...
 
     # --- objects ----------------------------------------------------------------------------
-    def object_exists(self, space: str, code: str) -> bool:
-        """Whether an object with this code already exists in the space (exact identifier fetch)."""
+    # An object is addressed by ``(space, project, code)``: this openBIS instance creates
+    # project-level samples, so the identifier is ``/space/project/code``. Codes are still unique
+    # per space (§8); the project is part of the identifier the instance actually stores.
+    def object_exists(self, space: str, project: str, code: str) -> bool:
+        """Whether an object with this code already exists (exact identifier fetch)."""
         ...
 
     def create_object(
@@ -54,21 +57,25 @@ class Backend(typing.Protocol):
         """Create one object of ``type_code`` with ``code`` and ``properties`` in the collection."""
         ...
 
-    def set_parents(self, space: str, code: str, parent_codes: typing.Sequence[str]) -> None:
-        """Set an object's parents to exactly ``parent_codes`` (identified by code within the space)."""
+    def set_parents(
+        self, space: str, project: str, code: str, parent_codes: typing.Sequence[str]
+    ) -> None:
+        """Set an object's parents to exactly ``parent_codes`` (identified by code)."""
         ...
 
-    def set_children(self, space: str, code: str, child_codes: typing.Sequence[str]) -> None:
+    def set_children(
+        self, space: str, project: str, code: str, child_codes: typing.Sequence[str]
+    ) -> None:
         """Set an object's children to exactly ``child_codes``."""
         ...
 
     # --- datasets ---------------------------------------------------------------------------
-    def object_has_dataset(self, space: str, code: str, dataset_type: str) -> bool:
+    def object_has_dataset(self, space: str, project: str, code: str, dataset_type: str) -> bool:
         """Whether the object already carries a dataset of ``dataset_type`` (resume idempotency)."""
         ...
 
     def attach_dataset(
-        self, space: str, code: str, dataset_type: str, source: pathlib.Path
+        self, space: str, project: str, code: str, dataset_type: str, source: pathlib.Path
     ) -> None:
         """Attach the file at ``source`` to the object as a dataset of ``dataset_type``."""
         ...

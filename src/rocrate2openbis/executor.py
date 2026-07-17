@@ -25,6 +25,15 @@ from rocrate2openbis.plan import spec
 logger = logging.getLogger(__name__)
 
 
+def _describe(exc: BaseException) -> str:
+    """Render an exception with its type, so a bare ``KeyError('...')`` is not mistaken for a value.
+
+    pybis surfaces several failures as exceptions whose ``str`` is only the offending identifier
+    (e.g. a missing collection); the type name is what makes the message diagnosable.
+    """
+    return f"{type(exc).__name__}: {exc}"
+
+
 @dataclasses.dataclass
 class ExecutionResult:
     """A tally of what the executor did, plus any per-collection failures."""
@@ -71,8 +80,9 @@ def execute(
         except Exception as exc:  # noqa: BLE001 — collect and continue, or re-raise below
             if not continue_on_error:
                 raise
-            logger.error("collection %s failed: %s", collection.code, exc)
-            result.failures.append((collection.code, str(exc)))
+            logger.error("collection %s failed: %s", collection.code, _describe(exc))
+            logger.debug("traceback for collection %s", collection.code, exc_info=True)
+            result.failures.append((collection.code, _describe(exc)))
 
     # The linking pass sweeps every object in the plan and is the longest unbroken network
     # sequence, so refresh once more before it so it cannot expire mid-way (§8).
@@ -105,7 +115,7 @@ def _write_object(
     result: ExecutionResult,
 ) -> None:
     """Get-or-create one object, then attach its dataset if it does not already have one."""
-    if backend.object_exists(plan.space, obj.code):
+    if backend.object_exists(plan.space, plan.project, obj.code):
         result.skipped_objects += 1
     else:
         backend.create_object(
@@ -115,11 +125,13 @@ def _write_object(
 
     if obj.dataset is None:
         return
-    if backend.object_has_dataset(plan.space, obj.code, obj.dataset.kind):
+    if backend.object_has_dataset(plan.space, plan.project, obj.code, obj.dataset.kind):
         result.skipped_datasets += 1
     else:
         # Object exists before this point, so a failed upload leaves the graph intact (§8).
-        backend.attach_dataset(plan.space, obj.code, obj.dataset.kind, obj.dataset.source)
+        backend.attach_dataset(
+            plan.space, plan.project, obj.code, obj.dataset.kind, obj.dataset.source
+        )
         result.attached_datasets += 1
 
 
@@ -135,19 +147,22 @@ def _link_objects(
     for obj in plan.all_objects():
         if not (obj.parents or obj.children):
             continue
-        if not backend.object_exists(plan.space, obj.code):
+        if not backend.object_exists(plan.space, plan.project, obj.code):
             continue  # its collection failed; nothing to link from
         try:
-            parents = [p for p in obj.parents if backend.object_exists(plan.space, p)]
-            children = [c for c in obj.children if backend.object_exists(plan.space, c)]
+            parents = [p for p in obj.parents if backend.object_exists(plan.space, plan.project, p)]
+            children = [
+                c for c in obj.children if backend.object_exists(plan.space, plan.project, c)
+            ]
             if parents:
-                backend.set_parents(plan.space, obj.code, parents)
+                backend.set_parents(plan.space, plan.project, obj.code, parents)
             if children:
-                backend.set_children(plan.space, obj.code, children)
+                backend.set_children(plan.space, plan.project, obj.code, children)
             if parents or children:
                 result.linked_objects += 1
         except Exception as exc:  # noqa: BLE001 — link failures should not abort the whole upload
             if not continue_on_error:
                 raise
-            logger.error("linking %s failed: %s", obj.code, exc)
-            result.failures.append((obj.code, f"link: {exc}"))
+            logger.error("linking %s failed: %s", obj.code, _describe(exc))
+            logger.debug("traceback for linking %s", obj.code, exc_info=True)
+            result.failures.append((obj.code, f"link: {_describe(exc)}"))

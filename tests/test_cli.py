@@ -39,6 +39,15 @@ def test_bad_crate_returns_two(tmp_path: pathlib.Path, capsys: typing.Any) -> No
     assert "error:" in capsys.readouterr().err
 
 
+def test_space_and_project_are_upper_cased(crate_zip: pathlib.Path, capsys: typing.Any) -> None:
+    # openBIS canonicalises codes to upper case; a lower-case project must not reach the identifiers.
+    code = main([str(crate_zip), "--space", "7.7_araderma", "--project", "throwaway", "--dry-run"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "/7.7_ARADERMA/THROWAWAY/WORKFLOW" in out
+    assert "throwaway" not in out
+
+
 def test_upload_path_runs_executor_through_backend(
     crate_zip: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: typing.Any
 ) -> None:
@@ -51,7 +60,7 @@ def test_upload_path_runs_executor_through_backend(
     assert code == 0
     # The whole plan was written through the backend.
     assert len(fake.objects) == 87
-    assert fake.object_exists("7.7_ARADERMA", "FILE_WF_SNAKEFILE")
+    assert fake.object_exists("7.7_ARADERMA", "P", "FILE_WF_SNAKEFILE")
     assert "created 87 objects" in capsys.readouterr().err
 
 

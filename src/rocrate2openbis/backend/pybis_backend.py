@@ -14,9 +14,20 @@ import typing
 
 from pybis import Openbis
 
+from rocrate2openbis import mapping
 from rocrate2openbis.backend import base
 
 logger = logging.getLogger(__name__)
+
+
+def _ident(space: str, project: str, code: str) -> str:
+    """The project-level sample identifier openBIS assigns on this instance (``/space/project/code``).
+
+    Samples created under a collection inherit that collection's project, so the instance stores
+    them with a project-level identifier — not ``/space/code``. Addressing them any other way yields
+    "no such sample found".
+    """
+    return f"/{space}/{project}/{code}"
 
 
 class PybisBackend(base.Backend):
@@ -104,9 +115,9 @@ class PybisBackend(base.Backend):
             return True
 
     # --- objects ----------------------------------------------------------------------------
-    def object_exists(self, space: str, code: str) -> bool:
+    def object_exists(self, space: str, project: str, code: str) -> bool:
         try:
-            self._openbis.get_sample(f"/{space}/{code}")
+            self._openbis.get_sample(_ident(space, project, code))
         except ValueError:
             return False
         return True
@@ -125,28 +136,32 @@ class PybisBackend(base.Backend):
             space=space,
             experiment=f"/{space}/{project}/{collection_code}",
             code=code,
-            props=properties,
+            props=mapping.to_backend_properties(properties),
         ).save()
 
-    def set_parents(self, space: str, code: str, parent_codes: typing.Sequence[str]) -> None:
-        sample = self._openbis.get_sample(f"/{space}/{code}")
-        sample.parents = [f"/{space}/{parent}" for parent in parent_codes]
+    def set_parents(
+        self, space: str, project: str, code: str, parent_codes: typing.Sequence[str]
+    ) -> None:
+        sample = self._openbis.get_sample(_ident(space, project, code))
+        sample.parents = [_ident(space, project, parent) for parent in parent_codes]
         sample.save()
 
-    def set_children(self, space: str, code: str, child_codes: typing.Sequence[str]) -> None:
-        sample = self._openbis.get_sample(f"/{space}/{code}")
-        sample.children = [f"/{space}/{child}" for child in child_codes]
+    def set_children(
+        self, space: str, project: str, code: str, child_codes: typing.Sequence[str]
+    ) -> None:
+        sample = self._openbis.get_sample(_ident(space, project, code))
+        sample.children = [_ident(space, project, child) for child in child_codes]
         sample.save()
 
     # --- datasets ---------------------------------------------------------------------------
-    def object_has_dataset(self, space: str, code: str, dataset_type: str) -> bool:
-        sample = self._openbis.get_sample(f"/{space}/{code}", withDataSetIds=True)
+    def object_has_dataset(self, space: str, project: str, code: str, dataset_type: str) -> bool:
+        sample = self._openbis.get_sample(_ident(space, project, code), withDataSetIds=True)
         datasets = sample.get_datasets(type=dataset_type)
         return len(datasets) > 0
 
     def attach_dataset(
-        self, space: str, code: str, dataset_type: str, source: pathlib.Path
+        self, space: str, project: str, code: str, dataset_type: str, source: pathlib.Path
     ) -> None:
         self._openbis.new_dataset(
-            type=dataset_type, sample=f"/{space}/{code}", files=[str(source)]
+            type=dataset_type, sample=_ident(space, project, code), files=[str(source)]
         ).save()

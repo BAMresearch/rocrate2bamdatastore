@@ -68,7 +68,9 @@ class FakeBackend:
         return True
 
     # --- objects ----------------------------------------------------------------------------
-    def object_exists(self, space: str, code: str) -> bool:
+    # Keyed by ``(space, code)``: codes are unique per space (§8), so the project is accepted to
+    # match the Protocol (and the project-level pybis backend) but is not needed to disambiguate.
+    def object_exists(self, space: str, project: str, code: str) -> bool:
         return (space, code) in self.objects
 
     def create_object(
@@ -89,19 +91,23 @@ class FakeBackend:
             properties=dict(properties),
         )
 
-    def set_parents(self, space: str, code: str, parent_codes: typing.Sequence[str]) -> None:
+    def set_parents(
+        self, space: str, project: str, code: str, parent_codes: typing.Sequence[str]
+    ) -> None:
         self.objects[(space, code)].parents = tuple(parent_codes)
 
-    def set_children(self, space: str, code: str, child_codes: typing.Sequence[str]) -> None:
+    def set_children(
+        self, space: str, project: str, code: str, child_codes: typing.Sequence[str]
+    ) -> None:
         self.objects[(space, code)].children = tuple(child_codes)
 
     # --- datasets ---------------------------------------------------------------------------
-    def object_has_dataset(self, space: str, code: str, dataset_type: str) -> bool:
+    def object_has_dataset(self, space: str, project: str, code: str, dataset_type: str) -> bool:
         obj = self.objects.get((space, code))
         return obj is not None and dataset_type in obj.dataset_types
 
     def attach_dataset(
-        self, space: str, code: str, dataset_type: str, source: pathlib.Path
+        self, space: str, project: str, code: str, dataset_type: str, source: pathlib.Path
     ) -> None:
         self.objects[(space, code)].dataset_types.add(dataset_type)
         self.attached_files.append((code, dataset_type, source))

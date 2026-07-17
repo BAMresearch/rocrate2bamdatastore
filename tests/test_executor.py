@@ -135,7 +135,7 @@ def test_continue_on_error_records_failure_but_finishes(plan: spec.UploadPlan) -
     assert not result.ok
     assert any("RUN_1_1" == where for where, _ in result.failures)
     # Other runs still got written despite RUN_1_1 failing.
-    assert backend.object_exists(SPACE, "STEP_2_1_CREATE_MESH")
+    assert backend.object_exists(SPACE, "P", "STEP_2_1_CREATE_MESH")
 
 
 def test_fail_fast_propagates(plan: spec.UploadPlan) -> None:

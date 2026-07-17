@@ -26,12 +26,40 @@ PROP_NAME: typing.Final[str] = "$name"
 PROP_DOCUMENT: typing.Final[str] = "$document"
 PROP_SHOW_IN_OVERVIEW: typing.Final[str] = "$show_in_project_overview"
 
-# EXPERIMENTAL_STEP property names.
-STEP_NAME: typing.Final[str] = "name"
+# EXPERIMENTAL_STEP property names. The step's title is the built-in ``$name`` (the type has no
+# plain ``name`` property — confirmed against the live instance's allowed-property list).
+STEP_NAME: typing.Final[str] = "$name"
 START_DATE: typing.Final[str] = "start_date"
 END_DATE: typing.Final[str] = "end_date"
 FINISHED_FLAG: typing.Final[str] = "finished_flag"
 NOTES: typing.Final[str] = "notes"
+
+# Properties whose openBIS data type is BOOLEAN. The plan stores every property value as a string
+# (so it stays serialisable and diffable), but openBIS rejects the strings "true"/"false" for a
+# BOOLEAN property — :func:`to_backend_properties` converts these to real Python bools at write time.
+BOOLEAN_PROPERTIES: typing.Final[frozenset[str]] = frozenset({PROP_SHOW_IN_OVERVIEW, FINISHED_FLAG})
+
+
+def to_backend_properties(properties: dict[str, str]) -> dict[str, str | bool]:
+    """Convert a plan's string property values to the Python types openBIS/pybis expects.
+
+    Only :data:`BOOLEAN_PROPERTIES` are affected: their ``"true"`` / ``"false"`` strings become
+    Python ``True`` / ``False``. Every other value is passed through unchanged.
+
+    Args:
+        properties: The property mapping from an :class:`~rocrate2openbis.plan.spec.ObjectSpec`.
+
+    Returns:
+        The same mapping with boolean-typed values converted to ``bool``.
+    """
+    converted: dict[str, str | bool] = {}
+    for code, value in properties.items():
+        if code in BOOLEAN_PROPERTIES:
+            converted[code] = value.strip().lower() == "true"
+        else:
+            converted[code] = value
+    return converted
+
 
 # Object types that must exist on the instance, each → the property codes preflight insists are
 # assigned. The ENTRY ``$``-properties are openBIS built-ins (present on every object), so only the

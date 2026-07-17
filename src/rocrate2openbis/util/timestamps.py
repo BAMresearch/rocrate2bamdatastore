@@ -19,6 +19,11 @@ _FORMATS: typing.Final[tuple[str, ...]] = (
     "%Y-%m-%dT%H:%M:%S",
 )
 
+# The one openBIS/pybis TIMESTAMP format that keeps a timezone (pybis ``property_reformatter``'s
+# "LongDateFormat with timezone"): ``2026-06-30 18:59:12 +0200``. Any other form (ISO offset with a
+# colon, or sub-second precision) makes pybis silently drop the offset, so we emit exactly this.
+_OPENBIS_TIMESTAMP_FORMAT: typing.Final[str] = "%Y-%m-%d %H:%M:%S %z"
+
 
 def parse_naive(value: str | None) -> dt.datetime | None:
     """Parse a naive crate timestamp string, or return ``None`` if it is absent/unparseable."""
@@ -33,13 +38,15 @@ def parse_naive(value: str | None) -> dt.datetime | None:
 
 
 def localize_berlin(value: str | None) -> str | None:
-    """Return the timestamp as an Europe/Berlin-aware ISO string, or ``None`` if unparseable.
+    """Return the timestamp in openBIS's timezone-aware TIMESTAMP format, or ``None`` if unparseable.
 
     The naive wall-clock time is interpreted as Berlin local time; :mod:`zoneinfo` supplies the
-    DST-correct offset for that date. The output keeps the original sub-second precision, e.g.
-    ``"2026-06-30 18:59:12.208600+02:00"``.
+    DST-correct offset for that date. The output is :data:`_OPENBIS_TIMESTAMP_FORMAT`, e.g.
+    ``"2026-06-30 18:59:12 +0200"`` — accepted by openBIS as-is, with the offset preserved. openBIS
+    TIMESTAMP has no sub-second precision, so the microseconds are dropped here (the model keeps the
+    verbatim string; the negative-duration check reads that, not this).
     """
     parsed = parse_naive(value)
     if parsed is None:
         return None
-    return parsed.replace(tzinfo=BERLIN).isoformat(sep=" ")
+    return parsed.replace(tzinfo=BERLIN).strftime(_OPENBIS_TIMESTAMP_FORMAT)

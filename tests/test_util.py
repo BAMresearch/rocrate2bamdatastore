@@ -8,13 +8,11 @@ from rocrate2openbis.util import hashing, preview, timestamps
 
 
 def test_localize_attaches_berlin_summer_offset() -> None:
-    # June is CEST → +02:00, DST-correct via zoneinfo.
-    assert (
-        timestamps.localize_berlin("2026-06-30 18:59:12.208600")
-        == "2026-06-30 18:59:12.208600+02:00"
-    )
-    # January is CET → +01:00.
-    assert timestamps.localize_berlin("2026-01-15 08:00:00").endswith("+01:00")
+    # openBIS's timezone-aware TIMESTAMP format; June is CEST → +0200, DST-correct via zoneinfo.
+    # Sub-second precision is dropped (openBIS TIMESTAMP has none).
+    assert timestamps.localize_berlin("2026-06-30 18:59:12.208600") == "2026-06-30 18:59:12 +0200"
+    # January is CET → +0100.
+    assert timestamps.localize_berlin("2026-01-15 08:00:00").endswith("+0100")
 
 
 def test_localize_returns_none_for_unparseable() -> None:

@@ -95,8 +95,10 @@ def test_plan_is_deterministic(crate_zip: pathlib.Path) -> None:
 
 def test_step_timestamps_localized_to_berlin(aggregate_plan: spec.UploadPlan) -> None:
     create_mesh = object_by_code(aggregate_plan, "STEP_1_1_CREATE_MESH")
-    assert create_mesh.properties["start_date"] == "2026-06-30 18:59:12.208600+02:00"
-    assert create_mesh.properties["end_date"] == "2026-06-30 18:59:12.206930+02:00"
+    # openBIS TIMESTAMP format (no sub-second); the ~2 ms inverted gap collapses to equal seconds,
+    # but the negative-duration warning still fires off the verbatim model timestamps.
+    assert create_mesh.properties["start_date"] == "2026-06-30 18:59:12 +0200"
+    assert create_mesh.properties["end_date"] == "2026-06-30 18:59:12 +0200"
     assert create_mesh.properties["finished_flag"] == "true"
 
 

@@ -11,6 +11,7 @@ Two paths, chosen by ``--dry-run``:
 
 import argparse
 import getpass
+import logging
 import pathlib
 import sys
 import typing
@@ -65,6 +66,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--fail-fast",
         action="store_true",
         help="stop at the first failing run (default: continue and report at the end)",
+    )
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="enable DEBUG logging (full tracebacks and pybis/HTTP detail)",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
@@ -190,6 +197,15 @@ def _logout(backend: Backend) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse arguments and run. Returns the process exit code."""
     args = build_parser().parse_args(argv)
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.WARNING,
+        format="%(levelname)s %(name)s: %(message)s",
+    )
+    # openBIS canonicalises space/project/collection/object codes to upper case; send them that way
+    # so the identifiers we write match what the instance stores (a lower-case project otherwise
+    # creates the collections but then no sample can be attached to them).
+    args.space = args.space.upper()
+    args.project = args.project.upper()
     try:
         return _run_dry_run(args) if args.dry_run else _run_upload(args)
     except reader.CrateError as exc:
