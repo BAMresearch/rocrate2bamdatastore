@@ -66,6 +66,16 @@ def test_execute_links_the_mesh_chain_one_side_each(plan: spec.UploadPlan) -> No
     assert mesh.children == ()
 
 
+def test_execute_leaves_the_benchmark_step_unlinked(plan: spec.UploadPlan) -> None:
+    backend = FakeBackend()
+    executor.execute(plan, backend)
+
+    # The synthetic benchmark step declares no object/result, so it is written with no links at all.
+    benchmark = backend.object(SPACE, "STEP_1_1_BENCHMARK")
+    assert benchmark.parents == ()
+    assert benchmark.children == ()
+
+
 def test_session_refreshed_between_collections_and_before_linking(plan: spec.UploadPlan) -> None:
     backend = FakeBackend()
     executor.execute(plan, backend)

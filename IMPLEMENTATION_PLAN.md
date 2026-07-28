@@ -170,8 +170,11 @@ which the `FormalParameter`s give us directly. Deterministic tie-break on descen
 ### The synthetic `benchmark` step
 
 Detected **structurally** — `is_synthetic = not step.inputs and not step.outputs` — never by
-matching the string `"benchmark"`. It becomes an `EXPERIMENTAL_STEP` that is the parent of the
-run's other steps, because it carries the only trustworthy elapsed time in the entire crate.
+matching the string `"benchmark"`. It becomes an `EXPERIMENTAL_STEP` like any other step, but with
+**no parent/child links**: links are authored only where the `CreateAction` declares them (parents
+from `object`, children from `result`), and the synthetic wrapper declares neither. Its `start_date`
+/ `end_date` are still the only non-inverted interval in the crate, so it is kept as a standalone
+run-timing anchor rather than being dropped.
 
 ### Timestamps are kept verbatim
 
@@ -414,7 +417,7 @@ COLLECTION /7.7_ARADERMA/MY_PROJECT/RUN_1_1                     [CREATE]
            children → solution_field_data.zip, solution_metrics.json
            start_date 2026-06-30 18:59:14   end_date 2026-06-30 18:59:14   finished_flag true
   EXPERIMENTAL_STEP  STEP_1_1_BENCHMARK       benchmark            [synthetic wrapper]
-           children → STEP_1_1_CREATE_MESH, STEP_1_1_RUN_SIMULATION
+           (no parent/child links — the CreateAction declares no object/result)
            start_date 2026-06-30 18:59:12   end_date 2026-06-30 18:59:14   ← the only true interval
   … (11 more runs)
 
