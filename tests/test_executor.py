@@ -45,7 +45,9 @@ def test_execute_is_idempotent(plan: spec.UploadPlan) -> None:
     assert len(backend.objects) == 87  # no duplicates
     # Links are re-applied every run (same end state, no reads to diff against) — a resume is a
     # no-op for objects/datasets but still re-sets each edge. Asserted so the tradeoff stays visible.
-    assert second.linked_objects == 37
+    # The 12 benchmark wrapper steps author no links (no object/result in the crate), so they are
+    # not counted here.
+    assert second.linked_objects == 25
 
 
 def test_execute_links_the_mesh_chain_one_side_each(plan: spec.UploadPlan) -> None:

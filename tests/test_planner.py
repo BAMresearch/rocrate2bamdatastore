@@ -53,9 +53,10 @@ def test_parameters_file_feeds_both_steps(aggregate_plan: spec.UploadPlan) -> No
     assert params in object_by_code(aggregate_plan, "STEP_1_1_RUN_SIMULATION").parents
 
 
-def test_benchmark_parents_the_real_steps(aggregate_plan: spec.UploadPlan) -> None:
+def test_benchmark_step_has_no_links(aggregate_plan: spec.UploadPlan) -> None:
+    # The benchmark CreateAction declares no object/result, so it is uploaded with no links.
     benchmark = object_by_code(aggregate_plan, "STEP_1_1_BENCHMARK")
-    assert set(benchmark.children) == {"STEP_1_1_CREATE_MESH", "STEP_1_1_RUN_SIMULATION"}
+    assert benchmark.children == ()
     assert benchmark.parents == ()
 
 

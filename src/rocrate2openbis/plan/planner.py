@@ -190,21 +190,19 @@ def _plan_steps(
 ) -> tuple[list[_StepPlan], dict[str, list[str]], dict[str, list[str]]]:
     """Resolve every step's file links, and record which steps produce/consume each file.
 
-    The synthetic wrapper step gets no file links; instead its ``children`` are the run's real
-    steps, so it parents them (it carries the only trustworthy elapsed time).
+    Links are only ever authored where the ``CreateAction`` declares them: a step's parents are the
+    files it consumes (``object``) and its children the files it produces (``result``). The synthetic
+    wrapper step declares neither, so it is uploaded with no parent/child links at all.
     """
     step_plans: list[_StepPlan] = []
     produced_by: dict[str, list[str]] = collections.defaultdict(list)
     consumed_by: dict[str, list[str]] = collections.defaultdict(list)
 
     for run in crate.runs:
-        real_codes = [naming.step_code(run.key, s.name) for s in run.steps if not s.is_synthetic]
         for step in run.steps:
             code = naming.step_code(run.key, step.name)
             if step.is_synthetic:
-                step_plans.append(
-                    _StepPlan(run, step, code, parents=(), children=tuple(real_codes))
-                )
+                step_plans.append(_StepPlan(run, step, code, parents=(), children=()))
                 continue
             parents = tuple(code_of[(run.key, p)] for p in step.inputs if (run.key, p) in code_of)
             children = tuple(code_of[(run.key, o)] for o in step.outputs if (run.key, o) in code_of)
