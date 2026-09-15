@@ -10,7 +10,9 @@ built and committed** (branch `phase2-write-side`): the read side (`crate/`, `pl
 CLI). The full offline `pytest` suite passes, and the write path is **verified end-to-end against
 `playground`** — collections, ENTRYs + datasets, EXPERIMENTAL_STEPs, and the parent/child chain (see
 §5a for the instance facts that live run surfaced). **Phase 3** (adopt the final datamodel once it
-exists — a one-file change in `mapping.py`) and the upstream bug reports remain.
+exists — a one-file change in `mapping.py`) and the upstream bug reports remain, as does one
+re-opened design question: **the re-run check is by identifier only, so changed file content is
+silently skipped** (§8a, §12.5).
 
 ```
 rocrate2openbis --space 7.7_ARADERMA --project MY_PROJECT path/to/crate.zip
@@ -376,6 +378,53 @@ collection `RUN_1_1` — and every write is get-or-create by that code.
   fail-or-continue), `fail` (abort), or `skip` (continue, uploading everything except the missing
   files). `--dry-run` only reports them.
 
+### 8a. The re-run check is by identifier, not by content
+
+Exactly what get-or-create compares — this is the **limit of the guarantee above**, and it is not
+what the SHA-256 is for:
+
+| Check | Where | What it actually asks |
+|---|---|---|
+| object | `executor.py` `_write_object` → `pybis_backend.object_exists` | does `get_sample("/SPACE/PROJECT/CODE")` succeed? |
+| dataset | `executor.py` `_write_object` → `pybis_backend.object_has_dataset` | does the object have **any** dataset of that type? |
+
+**Neither consults the file's SHA-256.** The hash is computed (`plan/planner.py`) and used for
+exactly two things: the planner-internal dedup/hoist decision (§6), and as a recorded value inside
+the ENTRY's `$document` (`mapping.py`). It never enters the object code — `plan/naming.py` mints
+`FILE_{key}_{basename}` — and it is never read back from openBIS and compared.
+
+**Consequence.** If a file's *content* changes while its path, run key and rule name stay the same,
+the re-run **silently skips it**: openBIS keeps the old bytes and the old `$document` (carrying the
+old sha256), and nothing warns. Fix a script, re-execute config `1_1`, upload the new crate — the
+`mesh.msh` bytes differ but still map to `FILE_1_1_MESH_MSH`, so the object and its dataset are
+found and skipped. The stored hash stays self-consistent with the stored dataset, so no later
+contradiction is detectable either; the object is simply **stale with respect to the crate you
+handed it**.
+
+Two smaller corollaries of the same "skip if present" rule:
+
+- **Properties are never refreshed** on an existing object — `_write_object` skips `create_object`
+  wholesale, so a changed `$name` / `$document` does not propagate.
+- **The linking pass is *not* skipped.** `_link_objects` re-issues `set_parents` / `set_children`
+  for every existing object on every re-run. The values are identical, so it is harmless, but a
+  "no-op" re-run still does that network work.
+
+This is a **limitation of the design as built, not a bug**: the §8 guarantee was always *same
+crate → same result*, and it holds. It starts to matter the moment a crate is **regenerated for a
+re-executed run**, which is exactly what happens when a workflow is fixed and re-run — so it must
+be decided before the tool is handed to other people. Options, cheapest first (**not yet decided —
+§12.5**):
+
+1. **Warn on drift.** Compare the plan's sha256 against the one already recorded in the object's
+   `$document`; emit a `CONTENT_CHANGED` warning and skip as today. One extra backend read per
+   object, nothing re-uploaded. *(Recommended first step — it converts a silent failure into a
+   loud one without committing to an update policy.)*
+2. **`--update`.** On drift, re-attach the dataset and refresh the properties. Needs a policy for
+   the old dataset (openBIS keeps both unless one is deleted).
+3. **Content in the code** — e.g. a short hash suffix, making a changed file a *different* object.
+   **Rejected:** it destroys the stable identifier that resume depends on, and multiplies objects
+   per run.
+
 ---
 
 ## 9. `--dry-run`
@@ -452,6 +501,7 @@ The tests that earn their keep:
 | a crate declaring a file absent from the zip emits a `MISSING_FILE` warning; the object is still created (no dataset, links intact) | the planner side of the missing-file policy |
 | *[Phase 2]* running the plan twice against the fake backend creates 0 objects the second time | idempotency (needs the executor + fake backend) |
 | *[Phase 2]* `--on-missing-file fail` aborts, `skip` continues without that dataset | the executor-side missing-file policy |
+| *[open — §8a]* re-running with **changed file content** under the same code is detected, not silently skipped | the stale-object failure mode. **No test covers this today**, because the behaviour it would pin down is undecided (§12.5) |
 
 Phase 1 implements every non-`[Phase 2]` row above (offline suite, currently 46 tests). The
 single-run (non-aggregate) code path is exercised with a second fixture (see `CLAUDE.md` → Testing).
@@ -510,5 +560,18 @@ The earlier open questions are now decided:
 4. **Crate metadata/provenance files → never uploaded.** `ro-crate-metadata.json`,
    `provenance.jsonld`, `provenance.ttl` (aggregate and per-run) are read for parsing only (§7).
 
-All open questions are now resolved; the Phase 2 live run against `playground` confirmed the whole
-write path (see §5a for the instance-specific facts it surfaced).
+The Phase 2 live run against `playground` confirmed the whole write path (see §5a for the
+instance-specific facts it surfaced). The questions that shaped Phases 0–2 are all decided; one
+question **re-opened** on inspecting the as-built executor:
+
+### 12.5 Open — content-change detection on re-run
+
+**The re-run check is by identifier only; a file whose content changed under an unchanged code is
+silently skipped (§8a).** Fine while a crate is uploaded once; wrong as soon as a workflow is fixed
+and re-executed, which is the normal case for the people who will use this.
+
+Not a blocker for the prototype, but it **must be decided before other groups use the tool**, since
+the failure is silent and leaves the datastore confidently holding stale bytes. The three options
+are in §8a; option 1 (warn on drift) is the recommended first step and is a small, self-contained
+change to `executor.py` + the `Backend` protocol. Until it is decided, treat *"re-uploading a
+regenerated crate updates nothing"* as known behaviour and re-run into a fresh project.
