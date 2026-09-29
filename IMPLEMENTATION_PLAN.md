@@ -749,3 +749,50 @@ collisions, then a consistency pass:
 (c) Apply the review's corrections.
 (d) **`pytest` must pass** before the commit.
 (e) Commit only after (b)–(d).
+
+---
+
+## 14. Tool-agnosticism check — a Nextflow crate (2026-09-29)
+
+§1 premises that targeting the *crate* rather than the workflow tool makes any
+crate-emitting workflow uploadable. That was only ever tested against
+`snakemake-report-plugin-metadata4ing` output. To test the claim, a crate produced by **Nextflow**
+for the same Fenics example was trimmed into `tests/test_data/fenics_nextflow_rocrate.zip`
+(`build_nextflow_fixture.py`, metadata kept byte-identical) and run through `--dry-run`.
+
+**Result: it exits 0 and produces a plan — but the plan is wrong, so the claim does not hold
+today.** "No errors" is not the same as "works"; every defect below is silent.
+
+The crate is structurally different in ways the reader/parser were never built for. It conforms to
+`wfrun/provenance/0.1` (not `0.5`) and, critically, **does not use `FormalParameter` to declare step
+inputs/outputs** — it has one `FormalParameter` in the whole graph, where the Snakemake crate has
+eight per run. `CreateAction.object` / `result` instead point straight at file URIs and internal
+`#task/<hash>/…` ids.
+
+| # | Defect | Evidence | Root cause |
+|---|---|---|---|
+| 1 | **3 declared files reported `MISSING`, but are present in the zip** — their datasets would silently not be uploaded | `create_mesh.py`, `run_simulation.py`, `parameters_1_1.json` all resolve in the archive | Their `@id` is an absolute `file:///home/runner/…` CI path, not a crate-relative one. `planner._hash_files` does `crate.root / file.id`, which cannot resolve it. |
+| 2 | **Object codes up to 148 characters**, embedding the CI machine's absolute filesystem path | longest: `FILE_NEXTFLOW_TEST_FILE_HOME_RUNNER_WORK_LINEAR_ELASTIC_…_RUN_SIMULATION_PY` | Same `file:///` ids, sanitized into the code by §13.2. openBIS sample codes are length-limited (typically 60), so these would likely be **rejected at write time** — the offline fake backend does not model that limit. |
+| 3 | **Self-cycles**: three `publish` steps carry the *same* file as both parent and child | e.g. `…PUBLISH_…_MESH_MSH` has `FILE_…_MESH_MSH` in both | Nextflow's `publish` action has `object: #task/…/mesh.msh` and `result: mesh.msh`; both resolve to the one ENTRY. **`check_integrity()` does not catch this** — it tests for dangling refs and duplicate codes, not cycles. A gap in our own guard, independent of Nextflow. |
+| 4 | **`start_date` / `end_date` not in openBIS TIMESTAMP format** | the run step gets `2026-08-18T13:58:21.659940212Z` verbatim; the other five get `''` | `util/timestamps.localize_berlin` cannot parse ISO-8601 with `Z` + 9-digit nanoseconds, so §5's fallback passes the raw string through. Nextflow task actions carry no `startTime`/`endTime` at all. |
+| 5 | **Workflow plumbing uploaded as science**: three `publish` pseudo-steps become `EXPERIMENTAL_STEP`s | `publish` × 3 in the plan | They are `CreateAction`s, so the parser treats them as computation steps. Nothing distinguishes them structurally from a real step the way `is_synthetic` distinguishes the Snakemake wrapper. |
+
+### What this would take
+
+Not a one-file change. Roughly, in increasing order of commitment:
+
+1. **Resolve `@id`s to archive paths properly** — handle `file://` URIs and fall back to locating the
+   declared `name` within the crate. Fixes defects 1 and 2 together, since the code is minted from
+   the same resolved id.
+2. **Widen timestamp parsing** to ISO-8601 with `Z` and sub-second precision beyond microseconds
+   (defect 4), and decide what `start_date` should be when a step declares no time at all.
+3. **Add a cycle check to `check_integrity()`** (defect 3) — worth doing regardless of Nextflow,
+   since it is a hole in the guarantee §2 advertises.
+4. **Decide the policy on tool plumbing** (defect 5) — either a structural rule for "this action is
+   not a computation step", or accept the noise.
+5. **Cap/hash over-long object codes**, once (1) no longer produces them by accident.
+
+Until then, the honest scope is **crates from `snakemake-report-plugin-metadata4ing`**; §1's
+tool-agnosticism is a design *aim*, verified for one producer only. The fixture and
+`build_nextflow_fixture.py` are committed so this stays reproducible, but **no test asserts on the
+Nextflow crate yet** — adding one would pin in the current broken behaviour.
