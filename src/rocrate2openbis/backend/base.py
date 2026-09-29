@@ -82,5 +82,5 @@ class Backend(typing.Protocol):
 
     # --- session ----------------------------------------------------------------------------
     def refresh_session(self) -> None:
-        """Renew the login so a long multi-run upload does not expire mid-way (§8)."""
+        """Renew the login so a long upload does not expire mid-way (§8)."""
         ...

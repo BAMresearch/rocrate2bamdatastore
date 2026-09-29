@@ -36,6 +36,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--project", required=True, help="target openBIS project code")
     parser.add_argument(
+        "--collection",
+        required=True,
+        help="target openBIS collection — every object the crate produces lands here",
+    )
+    parser.add_argument(
         "--url",
         default="https://playground.datastore.bam.de/",
         help="openBIS instance URL (default: %(default)s)",
@@ -56,11 +61,6 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("ask", "fail", "skip"),
         default="ask",
         help="a file declared in the crate is absent from the zip (default: %(default)s)",
-    )
-    parser.add_argument(
-        "--upload-subcrate-zips",
-        action="store_true",
-        help="also upload the aggregate's nested subcrate zips (off by default; doubles storage)",
     )
     parser.add_argument(
         "--fail-fast",
@@ -137,7 +137,11 @@ def _run_dry_run(args: argparse.Namespace) -> int:
     with reader.open_crate(crate_path) as raw:
         crate = crate_parser.parse(raw)
         plan = planner.build_plan(
-            crate, space=args.space, project=args.project, crate_name=crate_path.name
+            crate,
+            space=args.space,
+            project=args.project,
+            collection=args.collection,
+            crate_name=crate_path.name,
         )
         print(render.render_json(plan) if args.json else render.render_text(plan))
     return 0
@@ -149,17 +153,15 @@ def _run_upload(args: argparse.Namespace) -> int:
     The executor runs **inside** the crate context so dataset sources (which point into the crate's
     temporary directory) are still on disk when they are attached.
     """
-    if args.upload_subcrate_zips:
-        print(
-            "warning: --upload-subcrate-zips is not implemented yet; subcrate zips are not uploaded",
-            file=sys.stderr,
-        )
-
     crate_path = pathlib.Path(args.crate)
     with reader.open_crate(crate_path) as raw:
         crate = crate_parser.parse(raw)
         plan = planner.build_plan(
-            crate, space=args.space, project=args.project, crate_name=crate_path.name
+            crate,
+            space=args.space,
+            project=args.project,
+            collection=args.collection,
+            crate_name=crate_path.name,
         )
 
         missing = [w for w in plan.warnings if w.kind == spec.MISSING_FILE]

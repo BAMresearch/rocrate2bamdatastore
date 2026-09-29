@@ -1,0 +1,7 @@
+name: dummy
+channels:
+  - conda-forge
+dependencies:
+  - python>=3.10
+  - matplotlib
+  - pyyaml

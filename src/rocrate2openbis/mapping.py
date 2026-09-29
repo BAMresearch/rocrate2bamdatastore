@@ -116,7 +116,6 @@ def entry_properties(
     preview: str | None,
     produced_by: typing.Sequence[str],
     consumed_by: typing.Sequence[str],
-    shared_run_count: int,
 ) -> dict[str, str]:
     """Build the ``ENTRY`` property set for a file (IMPLEMENTATION_PLAN.md §5).
 
@@ -128,7 +127,6 @@ def entry_properties(
         preview: A yaml/json preview, or ``None`` for non-previewable / missing files.
         produced_by: Codes of steps that output this file.
         consumed_by: Codes of steps that input this file.
-        shared_run_count: How many runs share this (deduped) file; ``1`` for a per-run file.
 
     Returns:
         The property-name → value mapping for the ENTRY.
@@ -140,44 +138,43 @@ def entry_properties(
         preview=preview,
         produced_by=produced_by,
         consumed_by=consumed_by,
-        shared_run_count=shared_run_count,
     )
     return {PROP_NAME: name, PROP_DOCUMENT: document, PROP_SHOW_IN_OVERVIEW: "false"}
 
 
 def step_properties(
     *,
-    rule_name: str,
+    name: str,
     start_time: str | None,
     end_time: str | None,
     tools: typing.Sequence[tuple[str, str | None]],
     action_id: str,
-    negative_duration: bool,
 ) -> dict[str, str]:
     """Build the ``EXPERIMENTAL_STEP`` property set for a rule invocation.
 
     ``start_date`` / ``end_date`` are the crate's ``startTime`` / ``endTime`` localised to
-    Europe/Berlin (falling back to the verbatim string if unparseable). The inverted-timestamp bug
-    is surfaced in ``notes``, never turned into a computed duration.
+    Europe/Berlin (falling back to the verbatim string if unparseable), used as reported — never
+    turned into a computed duration.
 
     Args:
-        rule_name: The rule name (``create_mesh``).
+        name: The step's raw, job-id-numbered name (``create_mesh_2``, ``GenerateMesh_13``) — not
+            the stripped rule name, so that a rule invoked more than once in one report (e.g. a
+            config sweep) gets a distinguishable ``$name`` per invocation.
         start_time: The action's ``startTime``, verbatim from the crate.
         end_time: The action's ``endTime``, verbatim from the crate.
         tools: ``(name, version)`` pairs of the software used.
         action_id: The RO-Crate ``@id`` of the action, for traceability.
-        negative_duration: Whether ``end_time`` precedes ``start_time`` (the upstream bug).
 
     Returns:
         The property-name → value mapping for the EXPERIMENTAL_STEP.
     """
     properties = {
-        STEP_NAME: rule_name,
+        STEP_NAME: name,
         START_DATE: timestamps.localize_berlin(start_time) or (start_time or ""),
         END_DATE: timestamps.localize_berlin(end_time) or (end_time or ""),
         FINISHED_FLAG: "true",
     }
-    notes = _step_notes(tools=tools, action_id=action_id, negative_duration=negative_duration)
+    notes = _step_notes(tools=tools, action_id=action_id)
     if notes:
         properties[NOTES] = notes
     return properties
@@ -191,7 +188,6 @@ def _entry_document(
     preview: str | None,
     produced_by: typing.Sequence[str],
     consumed_by: typing.Sequence[str],
-    shared_run_count: int,
 ) -> str:
     """Assemble the human-readable ``$document`` body for an ENTRY."""
     lines: list[str] = []
@@ -206,8 +202,6 @@ def _entry_document(
         lines.append(f"produced by: {', '.join(produced_by)}")
     if consumed_by:
         lines.append(f"consumed by: {', '.join(consumed_by)}")
-    if shared_run_count > 1:
-        lines.append(f"shared by {shared_run_count} runs")
     if preview is not None:
         lines.append("")
         lines.append("preview:")
@@ -215,18 +209,11 @@ def _entry_document(
     return "\n".join(lines)
 
 
-def _step_notes(
-    *,
-    tools: typing.Sequence[tuple[str, str | None]],
-    action_id: str,
-    negative_duration: bool,
-) -> str:
+def _step_notes(*, tools: typing.Sequence[tuple[str, str | None]], action_id: str) -> str:
     """Assemble the optional ``notes`` body for an EXPERIMENTAL_STEP."""
     lines: list[str] = []
     if tools:
         rendered = ", ".join(f"{name} {version}" if version else name for name, version in tools)
         lines.append(f"software: {rendered}")
     lines.append(f"RO-Crate action: {action_id}")
-    if negative_duration:
-        lines.append("note: end_date precedes start_date — upstream bug; stored verbatim")
     return "\n".join(lines)

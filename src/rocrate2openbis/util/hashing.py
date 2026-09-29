@@ -1,8 +1,8 @@
-"""Streaming SHA-256 — the content-dedup key for every file in the crate.
+"""Streaming SHA-256 for every file in the crate.
 
-The crate carries no checksums (HANDOVER.md §4.3), so we compute them ourselves. The hash is what
-lets the planner recognise that ``create_mesh.py`` is byte-identical across all runs and hoist it
-into a single ``WORKFLOW`` entry (IMPLEMENTATION_PLAN.md §6).
+The crate carries no checksums (HANDOVER.md §4.3), so we compute them ourselves. The hash is
+recorded in each ENTRY's ``$document`` (mapping.py) and is the basis for the future content-drift
+check on re-upload (IMPLEMENTATION_PLAN.md §8a / §12.5).
 """
 
 import hashlib

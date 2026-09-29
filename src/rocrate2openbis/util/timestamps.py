@@ -2,8 +2,8 @@
 
 The crate stores wall-clock times with no timezone (HANDOVER.md §4.2). We interpret them as
 **Europe/Berlin** local time and attach the DST-correct offset via :mod:`zoneinfo` (June runs get
-``+02:00``). Parsing is used only to *detect* the upstream inverted-timestamp bug — never to compute
-a duration, which would be meaningless.
+``+02:00``). Never used to compute a duration, which would be meaningless — a per-step interval this
+short is smaller than openBIS's whole-second TIMESTAMP resolution anyway (HANDOVER.md §4.2).
 """
 
 import datetime as dt
@@ -44,7 +44,7 @@ def localize_berlin(value: str | None) -> str | None:
     DST-correct offset for that date. The output is :data:`_OPENBIS_TIMESTAMP_FORMAT`, e.g.
     ``"2026-06-30 18:59:12 +0200"`` — accepted by openBIS as-is, with the offset preserved. openBIS
     TIMESTAMP has no sub-second precision, so the microseconds are dropped here (the model keeps the
-    verbatim string; the negative-duration check reads that, not this).
+    verbatim string, unused elsewhere).
     """
     parsed = parse_naive(value)
     if parsed is None:

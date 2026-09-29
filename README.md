@@ -7,10 +7,11 @@ The crate is the one produced by the Snakemake report plugin
 [`snakemake-report-plugin-metadata4ing`](https://github.com/izus-fokus/snakemake-report-plugin-metadata4ing),
 so any Snakemake workflow that enables that reporter can be uploaded with no workflow-specific code.
 
-> **Status: prototype, read and write paths working.** Phases 0–2 are built; the upload has been
-> verified end-to-end against the `playground` instance. See
-> [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) for the design and
-> [`HANDOVER.md`](HANDOVER.md) for the findings behind it.
+> **Status: prototype, read and write paths working.** Phases 0–3 are built: crates are single-run,
+> and every object lands in the one collection named by `--collection`. Verified end-to-end against
+> the `playground` instance, both under the prior per-run-collection model (Phase 2) and the current
+> single-collection model (Phase 3). See [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) for the
+> design and [`HANDOVER.md`](HANDOVER.md) for the findings behind it.
 
 ## Install
 
@@ -30,43 +31,54 @@ pip install -e .
 ## Usage
 
 ```bash
-rocrate2openbis --space 7.7_ARADERMA --project MY_PROJECT path/to/crate.zip
+rocrate2openbis --space 7.7_ARADERMA --project MY_PROJECT --collection RUN_2026_09_25 path/to/crate.zip
 ```
 
-You are prompted for your openBIS username and password. Each run (subfolder) of the crate becomes
-a **collection**; files become `ENTRY` objects and rules become `EXPERIMENTAL_STEP` objects, linked
-by parent/child relationships.
+You are prompted for your openBIS username and password. The crate is single-run; every object it
+produces — files as `ENTRY` objects and rules as `EXPERIMENTAL_STEP` objects, linked by parent/child
+relationships — lands in the **one collection** named by `--collection`.
 
 Preview what *would* be uploaded, without contacting openBIS:
 
 ```bash
-rocrate2openbis --space 7.7_ARADERMA --project MY_PROJECT --dry-run path/to/crate.zip
+rocrate2openbis --space 7.7_ARADERMA --project MY_PROJECT --collection RUN_2026_09_25 --dry-run path/to/crate.zip
 ```
 
 ### Re-running is safe (idempotent)
 
-Every object gets a **deterministic code** derived from the crate (`FILE_1_1_MESH_MSH`,
-`STEP_1_1_CREATE_MESH`, collection `RUN_1_1`), which gives it a stable openBIS identifier
-`/SPACE/PROJECT/CODE`. Before creating anything, the tool looks that identifier up exactly:
+Every object gets a **deterministic code**, built the same way for every object:
+
+```
+<FILE|STEP>_<collection>_<the entity's RO-Crate @id, sanitized>
+```
+
+A file's `@id` is its path in the crate, a step's is the workflow's per-job identifier — so
+`results/mesh_4/mesh.msh` becomes `FILE_MY_COLLECTION_RESULTS_MESH_4_MESH_MSH` and
+`#processing_step_13` becomes `STEP_MY_COLLECTION_PROCESSING_STEP_13`. That gives each object a
+stable openBIS identifier `/SPACE/PROJECT/CODE`. Before creating anything, the tool looks that
+identifier up exactly:
 
 > **If an object — or its dataset — with the same `/space/project/code` already exists, it is not
 > created or re-uploaded.** It is found and skipped.
 
 So re-running the same command is a no-op, and an interrupted upload **resumes**: objects and
 datasets already written are skipped and only the missing ones are created. (openBIS upper-cases all
-codes and object codes are unique per *space*, so the space/project you pass are normalised to upper
-case and the run key is part of every code.)
+codes and object codes are unique per *space*, so the space/project/collection you pass are
+normalised to upper case and the collection name is part of every object code — two different
+crates uploaded into two different collections in the same space never collide.)
+
+Codes are identifiers, not labels: a step's code carries its `@id`, while the readable rule name
+(`GenerateMesh_13`) is the object's **name** in openBIS, which is what the UI shows.
 
 ### Options
 
 | Option | Meaning |
 |---|---|
-| `--space`, `--project` | target openBIS space and project (required) |
+| `--space`, `--project`, `--collection` | target openBIS space, project, and collection (required); every object lands in that one collection |
 | `--url` | openBIS instance (default: playground) |
 | `--dry-run` [`--json`] | build and print the plan; never contacts openBIS |
 | `--on-missing-file {ask,fail,skip}` | a file declared in the crate is absent from the zip (default `ask`) |
-| `--upload-subcrate-zips` | also upload the aggregate's nested subcrate zips (off; doubles storage) |
-| `--fail-fast` | stop at the first failing run (default: continue and report) |
+| `--fail-fast` | stop at the first failing collection (default: continue and report) |
 | `-v`, `--verbose` | DEBUG logging: full tracebacks and pybis/HTTP detail |
 
 ## Development

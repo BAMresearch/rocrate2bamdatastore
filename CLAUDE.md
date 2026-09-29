@@ -9,29 +9,44 @@ of a computational-workflow run) into the BAM **openBIS** datastore via `pybis`.
 is the one produced by the Snakemake report plugin `snakemake-report-plugin-metadata4ing`, so any
 Snakemake workflow that enables that reporter is uploadable with no workflow-specific code.
 
-**Status: prototype — read and write paths working.** Done so far:
+**Status: prototype — read and write paths working, flat single-collection model.** Done so far:
 - **Phase 0** (packaging) — `pyproject.toml`, `src/` layout, entry point, trimmed test fixture.
 - **Phase 1** (the read side) — `crate/` (reader + parser), `plan/` (planner + spec/`check_integrity`
   + naming + render), `mapping.py`, `util/` (hashing, preview, Berlin timestamps), and
   `--dry-run` / `--dry-run --json` wired through the CLI.
 - **Phase 2** (the write side) — `backend/` (Backend Protocol, in-memory fake, pybis backend),
   `executor.py` (get-or-create/resume, one-sided links, continue-on-error), `mapping.preflight`,
-  and the upload CLI. **Verified end-to-end against `playground`** (collections, ENTRYs + datasets,
-  EXPERIMENTAL_STEPs, parent/child chain). See IMPLEMENTATION_PLAN.md §5a for the openBIS
-  instance-specific facts the live run pinned down (upper-case codes, project-level sample
-  identifiers, `$name` step title, BOOLEAN props as real bools, the `%Y-%m-%d %H:%M:%S %z` timestamp).
+  and the upload CLI. **Verified end-to-end against `playground`** under the (since superseded)
+  per-run-collection model (collections, ENTRYs + datasets, EXPERIMENTAL_STEPs, parent/child chain).
+  See IMPLEMENTATION_PLAN.md §5a for the openBIS instance-specific facts the live run pinned down
+  (upper-case codes, project-level sample identifiers, `$name` step title, BOOLEAN props as real
+  bools, the `%Y-%m-%d %H:%M:%S %z` timestamp) — still true, just no longer under a per-run layout.
+- **Phase 3** (flat, single-collection model — IMPLEMENTATION_PLAN.md §13) — production crates
+  turned out to be single-run, not the 12-run hierarchical aggregate Phases 1–2 were built around.
+  `crate/reader.py` no longer detects or unpacks an aggregate; every object the crate produces lands
+  in **one** collection, named by the now-required `--collection` flag; object codes are keyed off
+  the collection instead of a run key (`plan/naming.py`). **Verified end-to-end against `playground`
+  (2026-09-28)** under this new layout — clean, no new instance-specific surprises beyond §5a. Two
+  corrections since: the per-step timestamp "bug" warning was removed (it never actually renders in
+  openBIS — verified across the full real dataset), and object codes were fixed then unified onto
+  **one convention for every object** — `<KIND>_<collection>_<sanitized RO-Crate @id>`, e.g.
+  `FILE_TEST_WF_INPUTS_MESH_4_INPUT_YAML` / `STEP_TEST_WF_PROCESSING_STEP_13` — after
+  `example/snakemake_wf` (a config-sweep workflow) surfaced collisions (IMPLEMENTATION_PLAN.md
+  §13.6). The readable rule name is **not** in a step's code; it lives in its `$name`
+  (`GenerateMesh_13`).
 
-Both phases reviewed by the Sonnet lead reviewer; committed on branch **`phase2-write-side`**. Full
-offline `pytest` suite (73 tests), still no `pybis` import.
+All three phases reviewed by the Sonnet lead reviewer; committed on branch
+**`phase3-single-collection`** (off `ROCrate2openBIS`, which carries Phases 0–2), pushed to origin.
+Full offline `pytest` suite (78 tests), still no `pybis` import.
 
-**Next: Phase 3** — adopt the final openBIS datamodel once it is decided (a one-file change in
+**Next: Phase 4** — adopt the final openBIS datamodel once it is decided (a one-file change in
 `mapping.py`), and file the upstream bug reports (inverted per-step timestamps; ask the plugin for
 checksums + the resolved shell command).
 
 **`IMPLEMENTATION_PLAN.md` is the authoritative design and `HANDOVER.md` records the findings behind
-it — read both before writing pipeline code.** The plan's §11 phasing table is the roadmap; each
-phase/step is implemented on a branch and reviewed (passing `pytest`, or `--dry-run` output) before
-the next.
+it — read both before writing pipeline code.** The plan's §13.5 phasing table (which supersedes the
+original §11) is the roadmap; each phase/step is implemented on a branch and reviewed (passing
+`pytest`, or `--dry-run` output) before the next.
 
 ## Commands
 
@@ -46,7 +61,7 @@ black . && isort .                            # format (config in pyproject.toml
 black --check . && isort --check-only .       # CI-style check
 
 rocrate2openbis --help
-rocrate2openbis --space 7.7_ARADERMA --project P --dry-run tests/test_data/fenics_rocrate.zip
+rocrate2openbis --space 7.7_ARADERMA --project P --collection RUN_1_1 --dry-run tests/test_data/fenics_rocrate.zip
 
 python tests/test_data/build_fixture.py       # rebuild the trimmed fixture from the real crate
 ```
@@ -80,24 +95,32 @@ Consequences that everything else depends on:
   The real datamodel is decided after the prototype; adopting it is a one-file change here.
 - **`backend/`** isolates pybis vs. dry-run vs. tests behind a `Protocol`.
 
-**Data model produced:** one collection per crate run-subfolder (`RUN_1_1`, …) plus a `WORKFLOW`
-collection. Every file is **one ENTRY, deduped by SHA-256** — a file identical across runs (the
-scripts, the Snakefile) is hoisted to `WORKFLOW` and linked to every step that uses it; a file that
-is one step's output and another's input becomes a single ENTRY that links the chain. Parent/child
-links are authored **on the step only**. Idempotency rides on deterministic codes + get-or-create,
-so re-running resumes.
+**Data model produced:** every object the crate produces — files as `ENTRY`, rules as
+`EXPERIMENTAL_STEP` — lands in the **one** collection named by the required `--collection` flag. A
+file that is one step's output and another's input becomes a single ENTRY that links the chain (e.g.
+`mesh.msh`). Parent/child links are authored **on the step only**. Object codes follow one
+convention for every object — `<KIND>_<collection>_<sanitized RO-Crate @id>` (`plan/naming.py`,
+one shared `object_code` helper) — so two crates uploaded into two different collections in the
+same space never collide, and two entities within a crate never do either (`@id` is unique per
+crate). Idempotency rides on deterministic codes + get-or-create, so re-running resumes.
 
 ## Non-obvious facts about the input crate (do not relearn the hard way)
 
 These are verified in `HANDOVER.md §4` and drive the design:
 - **No shell command, no checksums, no author** anywhere in the crate. SHA-256 is computed by us
   (it is the dedup key). The shell command is deliberately not stored (the Snakefile is uploaded).
-- **Per-step start/end times are inverted** (`endTime` precedes `startTime`) — an upstream bug.
-  Store them verbatim; never compute a duration. There is deliberately no `Step.duration`.
+- **Per-step start/end times are inverted** (`endTime` precedes `startTime` by ~1–2 ms) — an
+  upstream bug, still worth reporting to the plugin. Store them verbatim; never compute a duration
+  (there is deliberately no `Step.duration`). **The tool itself no longer warns about it** — the
+  inversion is always smaller than openBIS's whole-second TIMESTAMP resolution (confirmed across
+  all 24 real steps in the full aggregate source, 2026-09-28), so it never renders as
+  `end_date < start_date` in openBIS, only as equal; `start_date`/`end_date` are written exactly as
+  reported (IMPLEMENTATION_PLAN.md §12 point 5).
 - **Snakemake job IDs run backwards.** Order steps by data dependency (input∩output), never by job
-  id or by the corrupt timestamps.
-- Nested-crate detection is **structural** — never hardcode `"Fenics"` or the run-folder names
-  (a test enforces this). Timestamps are written as **Europe/Berlin** local time.
+  id or by the timestamps.
+- The parser source must never hardcode `"Fenics"` or crate-specific names (a test enforces this —
+  a holdover from when nested-crate detection lived here; Phase 3 dropped that detection entirely,
+  see §13). Timestamps are written as **Europe/Berlin** local time.
 - `ro-crate-metadata.json` / `provenance.*` are read for parsing but **never uploaded**.
 
 ## Conventions
@@ -132,15 +155,13 @@ These are verified in `HANDOVER.md §4` and drive the design:
 - Test files live under `tests/` with names matching `test_*.py`. Run `pytest` from the repo root.
 - The suite is **fully offline** — no pybis, no server, no credentials. This holds because `pybis`
   is imported only inside `backend/pybis_backend.py` (Phase 2); keep it that way.
-- Test data: the committed fixture `tests/test_data/fenics_rocrate.zip` is a trimmed crate (all
-  metadata real, `mesh.msh` / `solution_field_data.zip` stubbed). The real 120 MB crate lives at
-  `fenics-aggregate-rocrate/` (gitignored); rebuild the fixture with `build_fixture.py`.
-- **Fixture stubs must stay per-run-unique.** In the real crate `mesh.msh` /
-  `solution_field_data.zip` differ for every run, so `build_fixture.py` embeds the run key in each
-  stub. Identical stubs would make the SHA-256 dedup wrongly hoist them into `WORKFLOW` and
-  silently break the per-run-payload tests.
-- A single extracted subcrate directory is used as a **second fixture** to exercise the single-run
-  (non-aggregate) code path.
+- Test data: the committed fixture `tests/test_data/fenics_rocrate.zip` is **one** trimmed per-run
+  subcrate (all metadata real, `mesh.msh` / `solution_field_data.zip` stubbed), extracted straight
+  out of the real 120 MB aggregate crate at `fenics-aggregate-rocrate/` (gitignored). Rebuild it
+  with `build_fixture.py` (`--run-key` picks which of the aggregate's subfolders to use, default
+  `1_1`).
+- `tests/conftest.py`'s `crate_dir` fixture extracts the fixture zip into a directory, for tests
+  that need to mutate a file on disk (e.g. delete one to exercise the missing-file policy).
 
 
 ### Code Style Guidelines
