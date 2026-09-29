@@ -1,0 +1,47 @@
+import os
+from pathlib import Path
+
+# simple dummy workflow for testing openbis uploading
+
+meshes = [1, 2, 3, 4, 5]
+
+rule all:
+    input: "results/convergence_plot.png"
+
+rule GenerateMesh:
+    input: 
+        y = "inputs/{name}/input.yaml",
+        s = "scripts/meshing.py"
+    output: "results/{name}/output_mesh.yaml", "results/{name}/mesh.msh"
+    log: "results/{name}/log_mesh.log"
+    conda: "envs/dummy.yml"
+    shell: "python {input.s} {input.y} {output} > {log} 2>&1"
+
+rule RunSimulation:
+    input: 
+        y = "results/{name}/output_mesh.yaml",
+        m = "results/{name}/mesh.msh",
+        s = "scripts/simulation.py"
+    output: "results/{name}/output_sim.yaml", "results/{name}/sim.xdmf"    
+    log: "results/{name}/log_sim.log"
+    conda: "envs/dummy.yml"
+    shell: "python {input.s} {input.y} {input.m} {output} > {log} 2>&1"
+
+rule PostProcessing:
+    input: 
+        y = "results/{name}/output_sim.yaml",
+        x = "results/{name}/sim.xdmf",
+        s = "scripts/postprocessing.py"
+    output: "results/{name}/output_post.yaml"
+    log: "results/{name}/log_post.log"
+    conda: "envs/dummy.yml"
+    shell: "python {input.s} {input.y} {input.x} {output} > {log} 2>&1"
+
+rule Convergence_plot:
+    input: 
+        fi = expand("results/mesh_{meshes}/output_post.yaml", meshes=meshes),
+        s = "scripts/convergence_plot.py"
+    output: "results/convergence_plot.png"
+    log: "results/log_convergence_plot.log"
+    conda: "envs/dummy.yml"
+    shell: "python {input.s} --input {input.fi} --output {output} > {log} 2>&1"

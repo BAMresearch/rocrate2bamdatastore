@@ -195,7 +195,13 @@ effectively collapsed to instants — the first step's to the run's start, the l
 run's end. **Only the synthetic `benchmark` action spans real elapsed time.**
 
 So per-step durations are currently *unusable*. Store the values verbatim, never compute a naive
-duration, and surface the anomaly.
+duration.
+
+**Consequence for the tool (confirmed 2026-09-28, IMPLEMENTATION_PLAN.md §12 point 5):** since the
+inversion is always ~1–2 ms — smaller than openBIS's whole-second TIMESTAMP resolution — the
+localized `start_date`/`end_date` always land in the same second across all 24 real steps in the
+full aggregate. It never renders as `end_date < start_date` in openBIS, only as equal, so the tool
+does not flag it; `start_date`/`end_date` are written exactly as reported.
 
 > **Ask for the plugin:** fix the per-step `startTime`/`endTime` wiring.
 

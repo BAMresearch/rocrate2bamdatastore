@@ -1,4 +1,4 @@
-"""Smoke tests: the package imports, the CLI parses, the fixture is a nested crate."""
+"""Smoke tests: the package imports, the CLI parses, the fixture is a readable crate."""
 
 import io
 import pathlib
@@ -17,11 +17,12 @@ def test_version_is_nonempty_str() -> None:
 
 def test_parser_accepts_core_args() -> None:
     args = build_parser().parse_args(
-        ["crate.zip", "--space", "7.7_ARADERMA", "--project", "P", "--dry-run"]
+        ["crate.zip", "--space", "7.7_ARADERMA", "--project", "P", "--collection", "C", "--dry-run"]
     )
     assert args.crate == "crate.zip"
     assert args.space == "7.7_ARADERMA"
     assert args.project == "P"
+    assert args.collection == "C"
     assert args.dry_run is True
     assert args.on_missing_file == "ask"  # default
 
@@ -32,14 +33,20 @@ def test_help_exits_zero() -> None:
     assert exc.value.code == 0
 
 
-def test_fixture_is_a_nested_crate(crate_zip: pathlib.Path) -> None:
+def test_collection_is_required() -> None:
+    with pytest.raises(SystemExit) as exc:
+        build_parser().parse_args(["crate.zip", "--space", "S", "--project", "P"])
+    assert exc.value.code == 2
+
+
+def test_fixture_is_a_flat_crate(crate_zip: pathlib.Path) -> None:
     with zipfile.ZipFile(crate_zip) as zf:
         names = zf.namelist()
         assert "ro-crate-metadata.json" in names
         assert "Snakefile" in names
-        subcrates = sorted(n for n in names if n.endswith(".zip"))
-        assert len(subcrates) == 12  # one per run
-        inner = zipfile.ZipFile(io.BytesIO(zf.read(subcrates[0])))
-    inner_names = inner.namelist()
-    assert "ro-crate-metadata.json" in inner_names
-    assert "Snakefile" in inner_names
+        # solution_field_data.zip is a payload file, not a nested subcrate — it must not itself
+        # contain an ro-crate-metadata.json.
+        for name in names:
+            if name.endswith(".zip"):
+                inner = zipfile.ZipFile(io.BytesIO(zf.read(name)))
+                assert "ro-crate-metadata.json" not in inner.namelist()

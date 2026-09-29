@@ -4,22 +4,26 @@ A python module that uploads the contents of an RO-Crate into the BAM openBIS da
 
 Read [`HANDOVER.md`](HANDOVER.md) first — it establishes the facts this design is built on.
 
-**Implementation status (see §11).** This document is the authoritative design. **Phases 0–2 are
-built and committed** (branch `phase2-write-side`): the read side (`crate/`, `plan/`, `mapping.py`,
-`util/`, `--dry-run`) and the write side (`backend/`, `executor.py`, `mapping.preflight`, the upload
-CLI). The full offline `pytest` suite passes, and the write path is **verified end-to-end against
-`playground`** — collections, ENTRYs + datasets, EXPERIMENTAL_STEPs, and the parent/child chain (see
-§5a for the instance facts that live run surfaced). **Phase 3** (adopt the final datamodel once it
-exists — a one-file change in `mapping.py`) and the upstream bug reports remain, as does one
-re-opened design question: **the re-run check is by identifier only, so changed file content is
-silently skipped** (§8a, §12.5).
+**Implementation status (see §13.5).** This document is the authoritative design. **Phases 0–3 are
+built** (branch `phase3-single-collection`, off `ROCrate2openBIS` which carries Phases 0–2): the
+read side (`crate/`, `plan/`, `mapping.py`, `util/`, `--dry-run`), the write side (`backend/`,
+`executor.py`, `mapping.preflight`, the upload CLI), and Phase 3's flat single-collection model
+(§13) — `crate/reader.py` no longer detects or unpacks an aggregate, every object lands in one
+collection named by the required `--collection` flag, and object codes are keyed off the collection
+instead of a run key. The full offline `pytest` suite passes (78 tests). **Verified end-to-end
+against `playground`** — Phase 2's write path under the (since superseded) per-run-collection model
+(see §5a for the instance facts that live run surfaced), and Phase 3's single-collection model
+separately, live-write-confirmed clean with no new instance-specific surprises.
 
 ```
-rocrate2openbis --space 7.7_ARADERMA --project MY_PROJECT path/to/crate.zip
+rocrate2openbis --space 7.7_ARADERMA --project MY_PROJECT --collection RUN_2026_09_24 path/to/crate.zip
 ```
 
-The user is prompted for openBIS username and password. Subfolders of the crate become
-collections.
+The user is prompted for openBIS username and password. Every object the crate produces lands in
+the one named collection (§13). **§13 supersedes the aggregate-era parts of §4–§9** below — those
+sections describe the pre-Phase-3 design and are kept as a historical record, each marked where it
+was superseded. The old Phase 3 (adopt the final datamodel) and the §8a re-run-by-identifier
+question are pushed out to Phase 4, unaffected in substance.
 
 ---
 
@@ -144,7 +148,11 @@ dependency choice (`pybis` + `PyYAML`, nothing else — §3) and that the whole 
 
 ## 4. Reading the crate
 
-### Nested-crate detection — generic, no hardcoding
+> **Superseded by §13.** `crate/reader.py` no longer detects or unpacks a nested aggregate — a
+> crate is always one run. The subsection below is kept as a historical record of the mechanism
+> that used to live here.
+
+### Nested-crate detection — generic, no hardcoding *(removed, §13.1)*
 
 The test artifact happens to have 12 subfolders and files named `Fenics-*.zip`. **None of that may
 appear in the code.** Detection is structural:
@@ -158,7 +166,8 @@ appear in the code.** Detection is structural:
 `run_key` = the name of the **directory containing** the zip (`1_1`), not the zip's stem
 (`Fenics-1_1`) — the directory name is the plugin-neutral wildcard value.
 
-A test asserts the string `"Fenics"` does not occur in the parser source, so this stays honest.
+A test asserts the string `"Fenics"` does not occur in the parser source, so this stays honest
+(still true post-§13 — see `test_reader_and_parser_source_are_generic`).
 
 ### Step ordering — from dependencies, not job ids or timestamps
 
@@ -182,10 +191,9 @@ run-timing anchor rather than being dropped.
 
 `Step.start_time` / `end_time` are **`str`**, byte-identical to the crate, never parsed into a
 `datetime` in the model. The mapping localizes them to Europe/Berlin when it writes the step's
-`start_date` / `end_date` (§5). There is
-deliberately **no `Step.duration` property** — you cannot accidentally compute a nonsense number
-if the API does not offer one. The parser does attempt a parse, but only to emit the
-negative-duration warning.
+`start_date` / `end_date` (§5), using them exactly as reported — even when the localized values
+come out equal (§5, §12). There is deliberately **no `Step.duration` property** — you cannot
+accidentally compute a nonsense number if the API does not offer one.
 
 ---
 
@@ -218,7 +226,7 @@ Property set confirmed against `trying/test_bammasterdata.ipynb` (branch `testin
 | `start_date` | the `CreateAction`'s `startTime`, localized (§12) |
 | `end_date` | the `CreateAction`'s `endTime`, localized (§12) |
 | `finished_flag` | `true` |
-| `notes` *(optional)* | software/tool list + the RO-Crate action id + the negative-duration note |
+| `notes` *(optional)* | software/tool list + the RO-Crate action id |
 
 Notes on this choice:
 
@@ -226,8 +234,16 @@ Notes on this choice:
   (no timezone); we interpret them as **Europe/Berlin local time** and attach the DST-correct
   offset via `zoneinfo` (so the June runs get `+02:00`), formatted as `%Y-%m-%d %H:%M:%S %z` —
   the one form openBIS keeps the offset for (confirmed live; §12).
-- The inverted-timestamp bug (HANDOVER §4.2) simply shows up as `end_date < start_date`. It is
-  *surfaced*, never turned into a bogus computed duration.
+- **The real per-step inversion (HANDOVER §4.2, ~1–2 ms) is smaller than openBIS's whole-second
+  TIMESTAMP resolution**, verified across all 24 real steps in the full aggregate source: every one
+  falls within the same whole second, so `start_date` and `end_date` always render *equal*, never
+  visibly `end_date < start_date` (confirmed live, 2026-09-28). There is nothing to warn about at
+  the resolution openBIS actually stores — `start_date` / `end_date` are written exactly as
+  reported, equal or not, never turned into a bogus computed duration, and no longer specially
+  flagged (a `negative_duration` warning + a "!!" note existed through Phase 3; both removed once
+  live data showed the "bug" never actually surfaces in openBIS). The upstream timing issue itself
+  is still real and still worth reporting to the plugin (§11/§13.5 Phase 4) — only the tool's own
+  warning is gone.
 - This replaces the earlier `TASK` stand-in and **removes the dummy `responsible_person` /
   `last_check` / `check_interval`** entirely — `EXPERIMENTAL_STEP` has native date fields, so no
   property needs to be faked.
@@ -262,10 +278,14 @@ re-check if the target instance or datamodel changes:
 
 ## 6. Snakefile & shared-file handling
 
+> **Partially superseded by §13.** There is no more cross-run dedup/hoisting (§13.1: one crate, no
+> `WORKFLOW`), but the Snakefile→script linking topology below is unchanged — it now just resolves
+> within a single crate's `code_of` map instead of across runs.
+
 Two things the crate forces us to handle well: files that repeat *identically* across runs (the
 scripts and the Snakefile), and the Snakefile as the workflow definition.
 
-### Avoiding duplicate uploads — dedup by content
+### Avoiding duplicate uploads — dedup by content *(cross-run hoisting removed, §13.1)*
 
 - **The dedup key is the file's SHA-256.** The planner runs two passes: pass 1 hashes every file
   in every run; pass 2 places each file.
@@ -284,9 +304,8 @@ runs (`create_mesh.py`, `run_simulation.py`, `Snakefile` each identical everywhe
 
 ### The Snakefile
 
-- **Uploaded** as one `ENTRY` + `RAW_DATA` dataset — the dedup above places it in `WORKFLOW`
-  automatically. (The crate's own `ro-crate-metadata.json` / `provenance.*` files are read for
-  parsing but **not** uploaded — see §7.)
+- **Uploaded** as one `ENTRY` + `RAW_DATA` dataset. (The crate's own `ro-crate-metadata.json` /
+  `provenance.*` files are read for parsing but **not** uploaded — see §7.)
 - **Linked** as the **parent of the script `ENTRY`s** (the files with
   `encodingFormat: text/x-python` / `@type` including `SoftwareSourceCode`), which are themselves
   already parents of the rule steps that call them:
@@ -296,8 +315,8 @@ runs (`create_mesh.py`, `run_simulation.py`, `Snakefile` each identical everywhe
             └─▶ run_simulation.py ──────────────────────────────────▶┘
   ```
 
-  A tidy definitional spine rooted at the single shared Snakefile. Snakefile→script links sit
-  inside `WORKFLOW`; script→step links cross into the run collections.
+  A tidy definitional spine rooted at the Snakefile — unchanged by §13, just no longer spanning a
+  `WORKFLOW` collection since everything is already in the one collection.
 
 This parent-of-the-scripts topology is the **chosen** one. Considered and rejected: Snakefile as
 parent of each run's synthetic `benchmark` step (12 links instead of 2); and modelling the
@@ -306,28 +325,26 @@ this round deliberately avoids committing to).
 
 ---
 
-## 7. The data model in openBIS
+## 7. The data model in openBIS *(layout superseded by §13 — see below)*
 
 ```
 /SPACE/PROJECT/
-  WORKFLOW      the Snakefile + every file byte-identical across runs (the scripts)
-  RUN_1_1       that run's own files + its EXPERIMENTAL_STEPs
-  RUN_1_05
-  …             one collection per crate subfolder (12)
+  <COLLECTION>  every ENTRY and EXPERIMENTAL_STEP the crate produces — one collection,
+                named by the required --collection flag (§13)
 ```
 
-### Each file becomes exactly one ENTRY, linked to every rule that uses it
+The `WORKFLOW` + per-run-collection layout this section originally described no longer applies —
+there is only one run and one collection now (§13.1).
 
-The dedup key is the file's **SHA-256** (§6). Consequences:
+### Each file becomes exactly one ENTRY, linked to every rule that uses it
 
 - **`mesh.msh`** is `create_mesh`'s output *and* `run_simulation`'s input → **one** ENTRY, child of
   the first step and parent of the second. **The chain links.** *This is the earlier script's bug,
   eliminated by construction.*
 - **`_EXTERNAL/parameters_1_1.json`** feeds *both* steps → one ENTRY, parent of both.
-- **`create_mesh.py`, `run_simulation.py`, `Snakefile`** are identical across all 12 runs → one
-  ENTRY each in `WORKFLOW`, linked cross-collection to all steps. No duplicated uploads.
-- **`mesh.msh`, `solution_metrics.json`, the parameter files** genuinely differ per run → they
-  stay in their own run's collection.
+- **`create_mesh.py`, `run_simulation.py`, `Snakefile`** each get their own ENTRY, linked by the
+  Snakefile spine (§6) — no cross-run hoisting or dedup needed now that there is one run per
+  invocation.
 
 Links are authored **on the step only** (`parents` = inputs, `children` = outputs). Never write
 both sides — pybis then issues redundant, conflicting relationship updates.
@@ -338,39 +355,34 @@ The file itself is attached to its ENTRY as a `RAW_DATA` dataset (`ELN_PREVIEW` 
 and only on request — `ELN_PREVIEW` makes an image the object's *thumbnail*, which is wrong for a
 result plot).
 
-**The 12 subcrate zips are not uploaded by default.** They are in the aggregate's `hasPart`, so a
-naive reading says upload them — but every byte inside them is already being uploaded as per-run
-datasets. Uploading them too would *exactly double* storage. `--upload-subcrate-zips` to opt in.
-
 The crate's metadata/provenance files (`ro-crate-metadata.json`, `provenance.jsonld`,
-`provenance.ttl`, both aggregate and per-run) are **read for parsing but never uploaded** — they
-are machine artifacts, not results.
+`provenance.ttl`) are **read for parsing but never uploaded** — they are machine artifacts, not
+results.
 
 ---
 
 ## 8. Idempotency and recovery
 
-Every object gets a **deterministic code** — `FILE_1_1_MESH_MSH`, `STEP_1_1_CREATE_MESH`,
-collection `RUN_1_1` — and every write is get-or-create by that code.
+Every object gets a **deterministic code** — `<KIND>_<collection>_<sanitized RO-Crate @id>`, e.g.
+`FILE_RUN_2026_09_25_MESH_MSH` and `STEP_RUN_2026_09_25_PROCESSING_STEP_2` for a crate uploaded
+with `--collection RUN_2026_09_25` (§13.2) — and every write is get-or-create by that code.
 
-- **Re-running the same command is a no-op.** Crash at run 7 of 12 → rerun the identical command →
-  runs 1–6 are found and skipped, run 7 resumes. That is the entire recovery story, and it is why
-  deterministic codes matter more than anything else here.
+- **Re-running the same command is a no-op.** Crash partway through → rerun the identical command
+  → objects already written are found and skipped, the rest resume. That is the entire recovery
+  story, and it is why deterministic codes matter more than anything else here.
 - **Lookup is an exact identifier fetch**, not a `where={'$name': …}` property search. Even with
   that earlier path bug fixed, that fuzzy indexed search stays unreliable immediately after a
   write.
-- **Codes are prefixed** (`RUN_1_1`, not `1_1`): cheap insurance against a leading-digit
-  restriction on collection codes, and it namespaces runs away from `WORKFLOW`.
-- **Object codes are unique per *space*, not per collection** — so the run key *must* be in the
-  code, or run `2_1`'s `mesh.msh` collides with run `1_1`'s. Shared files use a `WF` key
-  (`FILE_WF_CREATE_MESH_PY`).
+- **Object codes are unique per *space*, not per collection** — so the collection name *must* be in
+  the code, or one crate's `mesh.msh` collides with another's uploaded into a different collection
+  in the same space (§13.2).
 - **Create the object first, attach its dataset second.** A failed upload — the likeliest failure,
-  `solution_field_data.zip` × 12 over the network — then leaves the graph intact, and the rerun
-  retries only the upload.
-- **Refresh the openBIS session between runs.** Twelve large uploads can outlive a session; without
-  this you get a mysterious 401 somewhere around run 9.
-- `--continue-on-error` (default **on**): one corrupt run must not kill the other eleven. Exit
-  code 1 if any run failed.
+  a large result file over the network — then leaves the graph intact, and the rerun retries only
+  the upload.
+- **Refresh the openBIS session before linking.** A large upload can outlive a session; without
+  this you get a mysterious 401 during the final linking pass.
+- `--continue-on-error` (default **on**): a failure partway through the collection is recorded
+  rather than aborting the whole upload. Exit code 1 if anything failed.
 - **Missing files.** A file the crate declares but the zip does not contain cannot be hashed,
   deduped, or attached. The planner records a `MISSING_FILE` warning and still creates the
   object (no dataset, no sha256, so the provenance links survive). Before the executor writes
@@ -388,18 +400,18 @@ what the SHA-256 is for:
 | object | `executor.py` `_write_object` → `pybis_backend.object_exists` | does `get_sample("/SPACE/PROJECT/CODE")` succeed? |
 | dataset | `executor.py` `_write_object` → `pybis_backend.object_has_dataset` | does the object have **any** dataset of that type? |
 
-**Neither consults the file's SHA-256.** The hash is computed (`plan/planner.py`) and used for
-exactly two things: the planner-internal dedup/hoist decision (§6), and as a recorded value inside
-the ENTRY's `$document` (`mapping.py`). It never enters the object code — `plan/naming.py` mints
-`FILE_{key}_{basename}` — and it is never read back from openBIS and compared.
+**Neither consults the file's SHA-256.** The hash is computed (`plan/planner.py`) and recorded as
+a value inside the ENTRY's `$document` (`mapping.py`). It never enters the object code —
+`plan/naming.py` mints `FILE_{collection}_{sanitized @id}` — and it is never read back from openBIS
+and compared.
 
-**Consequence.** If a file's *content* changes while its path, run key and rule name stay the same,
-the re-run **silently skips it**: openBIS keeps the old bytes and the old `$document` (carrying the
-old sha256), and nothing warns. Fix a script, re-execute config `1_1`, upload the new crate — the
-`mesh.msh` bytes differ but still map to `FILE_1_1_MESH_MSH`, so the object and its dataset are
-found and skipped. The stored hash stays self-consistent with the stored dataset, so no later
-contradiction is detectable either; the object is simply **stale with respect to the crate you
-handed it**.
+**Consequence.** If a file's *content* changes while its path, target collection and rule name stay
+the same, the re-run **silently skips it**: openBIS keeps the old bytes and the old `$document`
+(carrying the old sha256), and nothing warns. Fix a script, re-execute, upload the new crate into
+the same `--collection` — the `mesh.msh` bytes differ but still map to the same
+`FILE_<collection>_MESH_MSH` code, so the object and its dataset are found and skipped. The stored
+hash stays self-consistent with the stored dataset, so no later contradiction is detectable either;
+the object is simply **stale with respect to the crate you handed it**.
 
 Two smaller corollaries of the same "skip if present" rule:
 
@@ -432,48 +444,44 @@ be decided before the tool is handed to other people. Options, cheapest first (*
 `--dry-run` is a *backend*, not an `if` scattered through the code. The CLI short-circuits before
 constructing `Openbis` and before `getpass`.
 
-The block below is **schematic** — it sketches the layout and the load-bearing annotations against
-the full 120 MB crate. The as-built output differs in cosmetic details (the real aggregate's profile
-is `0.4`; the fixture's stubbed sizes are tiny; timestamps carry the `+02:00` offset). The exact,
-current rendering is whatever `rocrate2openbis --dry-run tests/test_data/fenics_rocrate.zip` prints;
-`--dry-run --json` is the machine-readable form the tests assert on.
+The block below is captured verbatim from `rocrate2openbis --dry-run` against the committed
+single-run fixture (§13.4); against a real, unstubbed crate the sizes are larger and the profile
+may differ, but the shape — one collection, everything in it — is exactly this.
 
 ```
-$ rocrate2openbis --space 7.7_ARADERMA --project MY_PROJECT --dry-run fenics_rocrate.zip
+$ rocrate2openbis --space 7.7_ARADERMA --project P --collection RUN_2026_09_25 --dry-run fenics_rocrate.zip
 
-Crate:   fenics_rocrate.zip → aggregate, 12 runs (provenance-run-crate-0.5)
-Target:  /7.7_ARADERMA/MY_PROJECT          [project: CREATE]
+Crate:   fenics_rocrate.zip (provenance-run-crate-0.5)
+Target:  /7.7_ARADERMA/P
 
-COLLECTION /7.7_ARADERMA/MY_PROJECT/WORKFLOW                    [CREATE]
-  ENTRY  FILE_WF_SNAKEFILE          Snakefile              2.1 kB  +RAW_DATA   (shared by 12 runs)
-           children → FILE_WF_CREATE_MESH_PY, FILE_WF_RUN_SIMULATION_PY
-  ENTRY  FILE_WF_CREATE_MESH_PY     create_mesh.py         3.4 kB  +RAW_DATA   (shared by 12 runs)
-  ENTRY  FILE_WF_RUN_SIMULATION_PY  run_simulation.py     11.6 kB  +RAW_DATA   (shared by 12 runs)
-  (12 subcrate zips + all ro-crate-metadata.json / provenance.* NOT uploaded)
+COLLECTION /7.7_ARADERMA/P/RUN_2026_09_25    [CREATE]
+  ENTRY  FILE_RUN_2026_09_25_CREATE_MESH_PY create_mesh.py                        3.3 kB  +RAW_DATA
+  ENTRY  FILE_RUN_2026_09_25_EXTERNAL_PARAMETERS_1_1_JSON _EXTERNAL/parameters_1_1.json          270 B  +RAW_DATA  [preview]
+  ENTRY  FILE_RUN_2026_09_25_MESH_MSH     mesh.msh                                67 B  +RAW_DATA
+  ENTRY  FILE_RUN_2026_09_25_RUN_SIMULATION_PY run_simulation.py                    11.3 kB  +RAW_DATA
+  ENTRY  FILE_RUN_2026_09_25_SNAKEFILE    Snakefile                              945 B  +RAW_DATA
+           children → FILE_RUN_2026_09_25_CREATE_MESH_PY, FILE_RUN_2026_09_25_RUN_SIMULATION_PY
+  ENTRY  FILE_RUN_2026_09_25_SOLUTION_FIELD_DATA_ZIP solution_field_data.zip                180 B  +RAW_DATA
+  ENTRY  FILE_RUN_2026_09_25_SOLUTION_METRICS_JSON solution_metrics.json                  429 B  +RAW_DATA  [preview]
+  EXPERIMENTAL_STEP  STEP_RUN_2026_09_25_PROCESSING_STEP_2 create_mesh_2      [job 2]
+           parents  ← FILE_RUN_2026_09_25_CREATE_MESH_PY, FILE_RUN_2026_09_25_EXTERNAL_PARAMETERS_1_1_JSON
+           children → FILE_RUN_2026_09_25_MESH_MSH
+           start_date 2026-06-30 18:59:12 +0200   end_date 2026-06-30 18:59:12 +0200   finished_flag true
+  EXPERIMENTAL_STEP  STEP_RUN_2026_09_25_PROCESSING_STEP_1 run_simulation_1   [job 1]
+           parents  ← FILE_RUN_2026_09_25_RUN_SIMULATION_PY, FILE_RUN_2026_09_25_EXTERNAL_PARAMETERS_1_1_JSON, FILE_RUN_2026_09_25_MESH_MSH
+           children → FILE_RUN_2026_09_25_SOLUTION_FIELD_DATA_ZIP, FILE_RUN_2026_09_25_SOLUTION_METRICS_JSON
+           start_date 2026-06-30 18:59:14 +0200   end_date 2026-06-30 18:59:14 +0200   finished_flag true
+  EXPERIMENTAL_STEP  STEP_RUN_2026_09_25_PROCESSING_STEP_BENCHMARK benchmark          [synthetic wrapper]
+           start_date 2026-06-30 18:59:12 +0200   end_date 2026-06-30 18:59:14 +0200   finished_flag true
 
-COLLECTION /7.7_ARADERMA/MY_PROJECT/RUN_1_1                     [CREATE]
-  ENTRY  FILE_1_1_PARAMETERS_1_1_JSON  _EXTERNAL/parameters_1_1.json   +RAW_DATA  [preview]
-  ENTRY  FILE_1_1_MESH_MSH             mesh.msh                        +RAW_DATA
-  ENTRY  FILE_1_1_SOLUTION_METRICS     solution_metrics.json           +RAW_DATA  [preview]
-  ENTRY  FILE_1_1_SOLUTION_FIELD_DATA  solution_field_data.zip         +RAW_DATA
-  EXPERIMENTAL_STEP  STEP_1_1_CREATE_MESH     create_mesh          [job 2]
-           parents  ← create_mesh.py (WORKFLOW), parameters_1_1.json
-           children → mesh.msh
-           start_date 2026-06-30 18:59:12   end_date 2026-06-30 18:59:12   finished_flag true
-           !! end_date precedes start_date by 1.67 ms — upstream bug; stored verbatim
-  EXPERIMENTAL_STEP  STEP_1_1_RUN_SIMULATION  run_simulation       [job 1]
-           parents  ← run_simulation.py (WORKFLOW), mesh.msh (REUSED), parameters_1_1.json (REUSED)
-           children → solution_field_data.zip, solution_metrics.json
-           start_date 2026-06-30 18:59:14   end_date 2026-06-30 18:59:14   finished_flag true
-  EXPERIMENTAL_STEP  STEP_1_1_BENCHMARK       benchmark            [synthetic wrapper]
-           (no parent/child links — the CreateAction declares no object/result)
-           start_date 2026-06-30 18:59:12   end_date 2026-06-30 18:59:14   ← the only true interval
-  … (11 more runs)
-
-SUMMARY   13 collections · 87 objects (51 ENTRY, 36 EXPERIMENTAL_STEP) · 51 datasets · ~1.4 GB
-WARNINGS  24  negative step duration (upstream: snakemake-report-plugin-metadata4ing 2.0.1)
-           0  dangling links
+SUMMARY   1 collections · 10 objects (7 ENTRY, 3 EXPERIMENTAL_STEP) · 7 datasets · ~16.5 kB
+WARNINGS  0 missing file(s)
 ```
+
+Two things in that output are deliberate, not typos: `create_mesh_2`'s `start_date` and `end_date`
+are **equal** (§12 point 5), and the step **codes** carry the crate's `@id`
+(`…PROCESSING_STEP_2`) while the readable rule name sits in the column beside it — that is the
+object's `$name` (§13.2, §13.6).
 
 `--dry-run --json` emits the machine-readable `UploadPlan`. **The tests assert on that JSON.**
 
@@ -485,6 +493,9 @@ Run with **`pytest`** from the repo root. All tests are offline, against the tri
 in `tests/test_data/` (fixture rules in `CLAUDE.md` → Testing). `pybis` is imported only inside
 `backend/pybis_backend.py`, so the suite runs with no server and no credentials.
 
+The fixture and the two rows below marked *(§13)* changed with the flat single-collection model;
+the rest of the table predates it but still holds.
+
 The tests that earn their keep:
 
 | Test | Guards against |
@@ -492,19 +503,20 @@ The tests that earn their keep:
 | `mesh.msh` yields **one** object, appearing as `create_mesh`'s child *and* `run_simulation`'s parent | **the exact bug that killed the earlier script** |
 | every parent/child key resolves in the registry | dangling links become unshippable |
 | `create_mesh` (job **2**) sorts *before* `run_simulation` (job **1**) | the reversed-job-id trap |
-| exactly 24 negative-duration warnings (12 runs × 2 real steps), none for the synthetic step | **fails loudly the day upstream fixes the bug — which is when we want to know** |
-| `create_mesh.py`, `run_simulation.py`, `Snakefile` each yield exactly **one** ENTRY, in `WORKFLOW`, never a per-run duplicate | the SHA-256 dedup / hoist |
 | the Snakefile ENTRY is a parent of both script ENTRYs | the linking topology |
-| the model `Step` keeps `startTime` / `endTime` verbatim and has no `duration`; the mapping localizes them to Europe/Berlin (`+02:00` for the June runs) on `start_date` / `end_date` | timestamp handling, timezone, and silent bogus durations |
+| the model `Step` keeps `startTime` / `endTime` verbatim and has no `duration`; the mapping localizes them to Europe/Berlin (`+02:00` for the June runs) on `start_date` / `end_date`, used as reported even when equal | timestamp handling, timezone, and silent bogus durations |
 | the parser source contains no `"Fenics"` / hardcoded folder names | genericity, mechanically enforced |
-| a same-basename, different-content pair within one run makes the planner raise (not silently overwrite) | file-code collisions become unshippable |
+| two ids that sanitize to the same code (not merely the same basename, §13.6) make the planner raise (not silently overwrite) | file-code collisions become unshippable |
 | a crate declaring a file absent from the zip emits a `MISSING_FILE` warning; the object is still created (no dataset, links intact) | the planner side of the missing-file policy |
+| *(§13)* every object's `collection` equals the sanitised `--collection` value | the single-collection model actually lands everything in one place |
+| *(§13.6)* files that share a basename but live in different directories, and rules invoked more than once in one report, mint distinct codes | the config-sweep collision found via `example/snakemake_wf` |
 | *[Phase 2]* running the plan twice against the fake backend creates 0 objects the second time | idempotency (needs the executor + fake backend) |
 | *[Phase 2]* `--on-missing-file fail` aborts, `skip` continues without that dataset | the executor-side missing-file policy |
 | *[open — §8a]* re-running with **changed file content** under the same code is detected, not silently skipped | the stale-object failure mode. **No test covers this today**, because the behaviour it would pin down is undecided (§12.5) |
 
-Phase 1 implements every non-`[Phase 2]` row above (offline suite, currently 46 tests). The
-single-run (non-aggregate) code path is exercised with a second fixture (see `CLAUDE.md` → Testing).
+Phase 1 implemented every non-`[Phase 2]` row above; Phase 3 (§13) dropped the aggregate-specific
+rows (cross-run SHA-256 hoisting into `WORKFLOW`, the second non-aggregate fixture) since there is
+only one crate shape now. Current count: 71 tests (`pytest -q`).
 
 A live snakemake → RO-Crate → openBIS integration test is out of scope for this offline suite and
 deferred until the prototype works on the fixture (§11).
@@ -552,13 +564,22 @@ The earlier open questions are now decided:
    openBIS/pybis only keep the offset for `"%Y-%m-%d %H:%M:%S %z"` (e.g. `2026-06-30 18:59:12 +0200`)
    — any other form (ISO offset with a colon, or sub-second precision) makes pybis silently drop the
    timezone. `util/timestamps.localize_berlin` emits exactly that; microseconds are dropped (openBIS
-   `TIMESTAMP` has none), but the model keeps the verbatim string so the negative-duration warning
-   still fires.
+   `TIMESTAMP` has none) — the model keeps the verbatim string, but nothing reads it back to compare
+   (see point 5).
 2. **Snakefile linking → parent of the script ENTRYs** (§6).
 3. **Missing files → warn and stop.** The user decides whether to fail or continue without the
    missing file's upload (`--on-missing-file ask|fail|skip`, default `ask`; §8).
 4. **Crate metadata/provenance files → never uploaded.** `ro-crate-metadata.json`,
    `provenance.jsonld`, `provenance.ttl` (aggregate and per-run) are read for parsing only (§7).
+5. **No more negative-duration warning.** HANDOVER §4.2's inverted-timestamp finding is real (~1–2 ms,
+   confirmed across all 24 real steps in the full aggregate source, 2026-09-28) but is **always
+   smaller than openBIS's whole-second TIMESTAMP resolution** — every real step's localized
+   `start_date`/`end_date` land in the same second, so the "bug" never actually renders as
+   `end_date < start_date` in openBIS; it renders as equal. The tool used to detect and flag this
+   (`NEGATIVE_DURATION` warning + a "!!" note) through Phase 3; both are removed — `start_date` /
+   `end_date` are now written exactly as reported, equal or not, with no special-casing. The
+   underlying plugin timing issue is still worth reporting upstream (§13.5 Phase 4); this only
+   changes what the tool itself surfaces.
 
 The Phase 2 live run against `playground` confirmed the whole write path (see §5a for the
 instance-specific facts it surfaced). The questions that shaped Phases 0–2 are all decided; one
@@ -575,3 +596,156 @@ the failure is silent and leaves the datastore confidently holding stale bytes. 
 are in §8a; option 1 (warn on drift) is the recommended first step and is a small, self-contained
 change to `executor.py` + the `Backend` protocol. Until it is decided, treat *"re-uploading a
 regenerated crate updates nothing"* as known behaviour and re-run into a fresh project.
+
+---
+
+## 13. Phase 3 (revised) — flat, single-collection model
+
+**Feedback from presenting the prototype (2026-09-23): the hierarchical/aggregate crate (12
+subfolders, one zip per run) is *not* the shape the group's crates usually have.** The normal case
+is a single, flat RO-Crate — exactly the "single-run" code path Phase 1 already added as a second
+code path (§4, `crate/reader.py`'s `subcrate_ids` branch with zero hits), not the 12-run aggregate
+the design and the fixture were built around. This section supersedes the aggregate-era parts of
+§4–§9 and **replaces** the old Phase 3 ("adopt the final datamodel"), which becomes **Phase 4**;
+the old optional Phase 4 (units, parameter objects) becomes **Phase 5**.
+
+**Decisions locked in for this phase** (confirmed with the tool's owner, 2026-09-23):
+
+1. **Drop aggregate/nested-crate support entirely.** The tool targets single-run crates only. No
+   more nested-zip detection, no `is_aggregate`, no per-run collection split.
+2. **Everything lands in one collection.** Not `WORKFLOW` + one collection per run — a single
+   collection holding every `ENTRY` and `EXPERIMENTAL_STEP` the crate produces.
+3. **The collection code is a new required CLI flag**, e.g. `--collection CODE`. No default — the
+   user names it explicitly, the same way `--space`/`--project` already work.
+
+### 13.1 What goes away
+
+- **`crate/reader.py`**: the whole aggregate branch — `_zip_contains_crate`, `_extract_subcrates`,
+  `_run_key_for`, the `subcrate_ids` detection in `open_crate`, `RawCrate.is_aggregate`. A crate is
+  always exactly one run; `open_crate` parses the root `ro-crate-metadata.json` directly.
+- **`plan/naming.py`**: `WORKFLOW_COLLECTION`, `SHARED_KEY`, and `collection_code(run_key)` as a
+  function of the *run* — there is no longer a set of runs to derive a collection per.
+- **`plan/planner.py`**: the cross-run SHA-256 hoisting in `_dedup_files` (`shared` / `owner_run`
+  / `WORKFLOW_COLLECTION` placement) and the multi-collection layout in `_assemble` — collapses to
+  one `CollectionSpec`. The in-crate content dedup that makes `mesh.msh` a single ENTRY that is
+  both `create_mesh`'s child and `run_simulation`'s parent is **not** cross-run hoisting and is
+  **kept** — it falls out of files already being addressed by one `file.id` per crate.
+- **`cli.py`**: `--upload-subcrate-zips` (nothing to opt into once there are no subcrate zips).
+- **Run-key-in-object-code namespacing** (§8: *"the run key must be in the code, or run `2_1`'s
+  `mesh.msh` collides with run `1_1`'s"*). Object codes are still unique **per space, not per
+  collection** (unchanged fact), so this constraint doesn't disappear — it moves. See §13.2.
+- **`plan/spec.py` / `plan/render.py`**: `UploadPlan.is_aggregate`, `n_runs` — always `False` / `1`,
+  so drop them; the `--dry-run` text/JSON output shows one collection, not a `WORKFLOW` + N runs
+  layout.
+- **Test fixtures**: the 12-run aggregate `tests/test_data/fenics_rocrate.zip` and the
+  `aggregate_plan` fixture in `conftest.py`. **Already actioned** (this session, ahead of the code
+  change) — see §13.4.
+
+### 13.2 What replaces it — naming keyed by collection, not run
+
+The reason run keys lived inside object codes was namespacing: codes are unique per space, and two
+runs' identically-named files would otherwise collide. **The same hazard exists across
+invocations**: run the tool twice against two different crates into two different collections in
+the same space, and both might contain a `Snakefile` or `mesh.msh`. The fix is the same shape as
+before, with the collection code standing in for the run key:
+
+**One convention for every object** (§13.6): `<KIND>_<collection>_<sanitized RO-Crate @id>`.
+
+- `file_code(collection, crate_id)` → `FILE_<collection>_<sanitized @id>`. A `File`'s `@id` is its
+  crate-relative path, so `inputs/mesh_4/input.yaml` → `FILE_TEST_WF_INPUTS_MESH_4_INPUT_YAML`.
+- `step_code(collection, crate_id)` → `STEP_<collection>_<sanitized @id>`. A `CreateAction`'s `@id`
+  is the plugin's per-job identifier, so `#processing_step_13` → `STEP_TEST_WF_PROCESSING_STEP_13`.
+- Both delegate to one `object_code(kind_prefix, collection, crate_id)`, so the convention cannot
+  drift apart again.
+- the collection code itself is the sanitised `--collection` value (same `naming.sanitize`), not a
+  `RUN_`-prefixed derivative of anything in the crate.
+
+**Why the `@id`.** JSON-LD guarantees it is unique within a crate, so two distinct entities can
+never mint the same code, and the same entity always mints the same one — exactly the property
+get-or-create/resume needs (§8). Using it for both kinds means there is a single rule to remember
+rather than a per-kind special case.
+
+`plan/planner.build_plan` gains a required `collection: str` parameter (alongside the existing
+`space`, `project`, `crate_name`) and threads it through in place of every `run.key` lookup it does
+today.
+
+### 13.3 Expected shape of the simplification
+
+Worth flagging even though the code isn't touched yet: because a crate is now always one run in one
+collection, several structures that existed to hold *multiple* runs apart are likely to collapse
+during implementation — e.g. `crate/model.Crate` holding `runs: list[Run]` may fold into a single
+`Crate` with the run's fields (files/steps/tools/main_entity) directly on it, since "the crate" and
+"the one run it contains" are now the same thing. This is an implementation-time call for whoever
+builds Phase 3, not pre-decided here — the plan only commits to the *external* shape (one
+collection, one required CLI flag, codes keyed by collection).
+
+### 13.4 Test-data step — done
+
+- `tests/test_data/build_fixture.py` rewritten to extract **one** per-run subcrate (default run key
+  `1_1`) out of the real aggregate source and trim it — same stubbing of `mesh.msh` /
+  `solution_field_data.zip` as before, just no longer nested inside an outer aggregate zip.
+- `tests/test_data/fenics_rocrate.zip` regenerated as that single flat crate (`ro-crate-metadata.json`
+  at the zip root, not inside a subfolder) — parsed by `crate/reader.py`'s single code path.
+- The old 12-run aggregate fixture is dropped; nothing in the repo depends on it.
+
+### 13.5 Phasing (supersedes §11) — Phase 3 done, live-confirmed
+
+| Phase | Content | Needs credentials? |
+|---|---|---|
+| 0–2 | *(unchanged, done — see top of file)* | — |
+| **3** | **done.** flat, single-collection model: `crate/reader.py` drops aggregate detection; `plan/naming.py` / `plan/planner.py` key codes off `--collection` instead of run key; `cli.py` gains required `--collection`, drops `--upload-subcrate-zips`; `plan/spec.py` / `render.py` drop `is_aggregate`/`n_runs`/`shared_run_count`. Reviewed by the Sonnet Lead reviewer (2026-09-25); no code findings, doc-staleness findings corrected in this same pass. **Live-write-confirmed against `playground` (2026-09-28)** — clean under the Fenics fixture. Timestamp "bug" warning removed (2026-09-28, verified across the full real dataset — never actually renders in openBIS, see §12 point 5). File and step codes corrected and then unified onto one convention — `<KIND>_<collection>_<sanitized RO-Crate @id>` — after `example/snakemake_wf` surfaced collisions (2026-09-29, §13.6). 78 tests pass, `README.md` updated to match. | done |
+| **4** | *(was Phase 3)* finalise the datamodel once the real object types are decided — adopt them in `mapping.py`; file the upstream bug reports | — |
+| **5** | *(was Phase 4, optional)* `provenance.jsonld` via rdflib → units; aggregate config/metric `PropertyValue`s → parameter objects — **note**: "aggregate" here was always about the *benchmark sweep's* config/metric properties, not the crate-nesting this section removes; revisit whether it still applies once Phase 3 lands | — |
+
+### 13.6 Correction — one convention for both kinds, keyed off the RO-Crate `@id`
+
+Found by building `example/snakemake_wf/` (a parameter-sweep workflow — the same rule invoked once
+per config in **one** report) and running the full chain against it after Phase 3 shipped. Two
+collisions, then a consistency pass:
+
+- **Files.** §13.2's `file_code(collection, basename)` used only the leaf filename. A sweep
+  workflow commonly reuses a generic filename per config directory (`inputs/mesh_4/input.yaml`,
+  `inputs/mesh_5/input.yaml`, …) — `check_integrity` correctly refused to silently merge them, but
+  that meant *no* sweep-shaped crate could be uploaded at all. Fixed: sanitize the file's `@id`
+  (its full crate-relative path), not the basename. `crate/model.FileEntity.basename` (now unused)
+  removed.
+- **Steps.** Same problem one level up: `step_code(collection, rule_name)` keyed off the
+  *stripped* rule name (`GenerateMesh`), so five invocations of the same rule collided too.
+  **`job_id` was considered and rejected first** — HANDOVER.md §4.4 documents job ids as
+  scheduling-order artifacts ("run backwards"), which sounded unsafe to bake into a code the
+  resume/get-or-create guarantee (§8) depends on. Checked empirically instead (2026-09-29):
+  regenerated the same report twice, independently (clearing the plugin's intermediate output
+  between runs), from the same completed `.snakemake` execution state, and compared every
+  `CreateAction` `@id` and job-numbered name — identical both times. So the per-job identifier *is*
+  stable for this purpose (regenerating a report from unchanged execution state), even though job id
+  is unsafe for *ordering* (§4 — that finding is unaffected).
+  **Not yet verified**: whether job ids stay stable when a workflow is *partially* re-executed
+  (e.g. only one config's branch re-run after a bugfix) rather than fully regenerated from a stable
+  completed state — narrower and more speculative than the case checked above, left open.
+- **Then unified.** The first two fixes landed with *different* keys per kind — files on the `@id`,
+  steps on `CreateAction.name` (`GenerateMesh_13`). Both worked, but the convention read as two
+  special cases. Since a `File`'s `@id` already *is* its path, switching steps to their `@id` too
+  makes one rule cover everything: `<KIND>_<collection>_<sanitized @id>`, minted through a single
+  shared `naming.object_code`. Step codes therefore became
+  `STEP_TEST_WF_PROCESSING_STEP_13` rather than `STEP_TEST_WF_GENERATEMESH_13`.
+  **Tradeoff, accepted deliberately:** the code no longer names the rule, so
+  `STEP_TEST_WF_PROCESSING_STEP_13` is opaque on its own. The readable, per-invocation name lives in
+  the object's **`$name`** property (`GenerateMesh_13`) — which is the openBIS display title, so the
+  UI still distinguishes the five `GenerateMesh` invocations. Codes stay identifiers; names stay
+  human-facing.
+- **`encodingFormat`** was checked at the same time (a user question, not a bug) — already flows
+  correctly: `crate/parser.py` → `FileEntity.encoding_format` → `mapping.entry_properties` →
+  `$document`, confirmed against `example/snakemake_wf`'s crate. Nothing changed. Noted for Phase 4:
+  worth asking for a real structured property on the eventual object type instead of embedding it
+  in the `$document` text blob (in the spirit of HANDOVER.md §6's list of drafting concerns).
+
+**Phase 3 process, per `CLAUDE.md`:**
+
+(a) Implement on its own branch.
+(b) Before declaring it done, **spawn a "Lead reviewer" subagent using Sonnet** to run a
+    comprehensive review per `reviewers.md` (`git diff origin/main...HEAD`, categorise changes,
+    parallel Haiku specialists, synthesised review) — testing and documentation specialists are
+    in scope given the fixture/test/README churn.
+(c) Apply the review's corrections.
+(d) **`pytest` must pass** before the commit.
+(e) Commit only after (b)–(d).

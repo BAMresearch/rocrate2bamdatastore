@@ -1,10 +1,8 @@
-"""Turn a crate ``.zip`` or directory into a set of per-run crate directories on disk.
+"""Turn a crate ``.zip`` or directory into an extracted crate directory on disk.
 
-Nested-crate detection is **structural and generic** (IMPLEMENTATION_PLAN.md §4): a crate is an
-aggregate iff one or more of its root ``hasPart`` members is a ``.zip`` that itself contains an
-``ro-crate-metadata.json``. No artifact-specific file or folder name is ever matched — detection
-reads only the crate's structure. The single-run crate is handled by the very same code path, with
-exactly one run.
+A crate is always **one run** (IMPLEMENTATION_PLAN.md §13) — the tool no longer detects or unpacks
+the hierarchical aggregate crate (nested per-run subcrate zips) it briefly supported; production
+crates are single-run.
 """
 
 import contextlib
@@ -28,21 +26,12 @@ class CrateError(Exception):
 
 
 @dataclasses.dataclass(frozen=True)
-class RawRun:
-    """One per-run crate located on disk, with its metadata graph already parsed."""
+class RawCrate:
+    """The extracted crate: its root directory, parsed metadata graph, and profile label."""
 
-    key: str
     root: pathlib.Path
     graph: list[dict[str, typing.Any]]
-
-
-@dataclasses.dataclass(frozen=True)
-class RawCrate:
-    """The extracted crate: its runs and a short profile label for display."""
-
-    is_aggregate: bool
     profile: str | None
-    runs: list[RawRun]
 
 
 def _load_graph(metadata_path: pathlib.Path) -> list[dict[str, typing.Any]]:
@@ -77,22 +66,6 @@ def root_dataset(graph: list[jsonld.Node]) -> jsonld.Node:
     raise CrateError("crate graph has no root Dataset")
 
 
-def _zip_contains_crate(zip_path: pathlib.Path) -> bool:
-    """Whether a zip holds an ``ro-crate-metadata.json`` at depth ≤ 1 (i.e. is itself a crate)."""
-    try:
-        with zipfile.ZipFile(zip_path) as zf:
-            names = zf.namelist()
-    except (OSError, zipfile.BadZipFile) as exc:
-        logger.warning("could not read potential subcrate %s: %s", zip_path, exc)
-        return False
-    for name in names:
-        if name == CRATE_METADATA_FILENAME:
-            return True
-        if name.endswith("/" + CRATE_METADATA_FILENAME) and name.count("/") == 1:
-            return True
-    return False
-
-
 def _find_crate_root(directory: pathlib.Path) -> pathlib.Path:
     """Return the shallowest directory under ``directory`` that holds an ``ro-crate-metadata.json``."""
     candidates = sorted(
@@ -118,16 +91,9 @@ def _profile_label(root: dict[str, typing.Any]) -> str | None:
     return None
 
 
-def _run_key_for(member_id: str) -> str:
-    """Run key = the name of the directory containing the subcrate zip (``1_1``), not its stem."""
-    pure = pathlib.PurePosixPath(member_id)
-    parent = pure.parent.name
-    return parent if parent else pure.stem
-
-
 @contextlib.contextmanager
 def open_crate(source: pathlib.Path) -> typing.Iterator[RawCrate]:
-    """Open a crate zip or directory and yield its extracted per-run crates.
+    """Open a crate zip or directory and yield it as a :class:`RawCrate`.
 
     The yielded :class:`RawCrate` is valid only inside the ``with`` block; a temporary working
     directory backs it and is deleted on exit. Callers that need the files (hashing, upload) must
@@ -161,39 +127,4 @@ def open_crate(source: pathlib.Path) -> typing.Iterator[RawCrate]:
         root = root_dataset(graph)
         profile = _profile_label(root)
 
-        subcrate_ids = [
-            mid
-            for mid in jsonld.ref_ids(root.get("hasPart"))
-            if mid.endswith(".zip") and _zip_contains_crate(root_dir / mid)
-        ]
-
-        if subcrate_ids:
-            runs = _extract_subcrates(root_dir, subcrate_ids, workdir)
-            yield RawCrate(is_aggregate=True, profile=profile, runs=runs)
-        else:
-            run = RawRun(key=_single_run_key(source), root=root_dir, graph=graph)
-            yield RawCrate(is_aggregate=False, profile=profile, runs=[run])
-
-
-def _extract_subcrates(
-    root_dir: pathlib.Path, subcrate_ids: list[str], workdir: pathlib.Path
-) -> list[RawRun]:
-    """Extract each nested subcrate zip into ``workdir/<run_key>`` and parse its graph."""
-    runs: list[RawRun] = []
-    for member_id in subcrate_ids:
-        run_key = _run_key_for(member_id)
-        dest = workdir / "runs" / run_key
-        with zipfile.ZipFile(root_dir / member_id) as zf:
-            zf.extractall(dest)
-        run_root = _find_crate_root(dest)
-        runs.append(
-            RawRun(
-                key=run_key, root=run_root, graph=_load_graph(run_root / CRATE_METADATA_FILENAME)
-            )
-        )
-    return runs
-
-
-def _single_run_key(source: pathlib.Path) -> str:
-    """Run key for a non-aggregate crate: the directory name, or the zip stem."""
-    return source.name if source.is_dir() else source.stem
+        yield RawCrate(root=root_dir, graph=graph, profile=profile)

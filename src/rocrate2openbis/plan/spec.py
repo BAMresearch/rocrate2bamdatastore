@@ -12,7 +12,6 @@ import pathlib
 import typing
 
 # Warning kinds.
-NEGATIVE_DURATION: typing.Final[str] = "negative_duration"
 MISSING_FILE: typing.Final[str] = "missing_file"
 
 # Object kinds (semantic category, independent of the openBIS type name in ``object_type``).
@@ -63,7 +62,6 @@ class ObjectSpec:
     dataset: DatasetSpec | None = None
     job_id: int | None = None
     synthetic: bool = False
-    shared_run_count: int = 1
     has_preview: bool = False
 
 
@@ -83,9 +81,7 @@ class UploadPlan:
     space: str
     project: str
     crate_name: str
-    is_aggregate: bool
     profile: str | None
-    n_runs: int
     collections: list[CollectionSpec] = dataclasses.field(default_factory=list)
     warnings: list[PlanWarning] = dataclasses.field(default_factory=list)
 

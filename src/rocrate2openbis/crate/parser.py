@@ -29,14 +29,8 @@ _JOB_ID_RE: typing.Final[re.Pattern[str]] = re.compile(r"^(?P<rule>.+)_(?P<job>\
 
 def parse(raw: reader.RawCrate) -> model.Crate:
     """Build the :class:`~rocrate2openbis.crate.model.Crate` from an extracted raw crate."""
-    runs = tuple(_parse_run(raw_run) for raw_run in raw.runs)
-    return model.Crate(is_aggregate=raw.is_aggregate, profile=raw.profile, runs=runs)
-
-
-def _parse_run(raw_run: reader.RawRun) -> model.Run:
-    """Build one :class:`~rocrate2openbis.crate.model.Run` from a raw per-run crate."""
-    by_id = jsonld.index_by_id(raw_run.graph)
-    root = reader.root_dataset(raw_run.graph)
+    by_id = jsonld.index_by_id(raw.graph)
+    root = reader.root_dataset(raw.graph)
     main_entity = jsonld.ref_id(root.get("mainEntity"))
 
     files = tuple(
@@ -46,15 +40,15 @@ def _parse_run(raw_run: reader.RawRun) -> model.Run:
             encoding_format=entity.get("encodingFormat"),
             types=jsonld.as_type_tuple(entity.get("@type")),
         )
-        for entity in raw_run.graph
+        for entity in raw.graph
         if "File" in jsonld.as_type_tuple(entity.get("@type"))
         and entity["@id"].rsplit("/", 1)[-1] not in CRATE_MACHINERY_FILES
     )
 
-    steps = tuple(_parse_step(e, by_id) for e in raw_run.graph if _is_create_action(e))
+    steps = tuple(_parse_step(e, by_id) for e in raw.graph if _is_create_action(e))
     ordered = _order_steps(steps)
-    return model.Run(
-        key=raw_run.key, root=raw_run.root, files=files, steps=ordered, main_entity=main_entity
+    return model.Crate(
+        profile=raw.profile, root=raw.root, files=files, steps=ordered, main_entity=main_entity
     )
 
 

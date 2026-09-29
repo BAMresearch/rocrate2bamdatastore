@@ -59,7 +59,6 @@ def _object_to_dict(obj: spec.ObjectSpec) -> dict[str, typing.Any]:
         "dataset": _dataset_to_dict(obj.dataset) if obj.dataset else None,
         "job_id": obj.job_id,
         "synthetic": obj.synthetic,
-        "shared_run_count": obj.shared_run_count,
         "has_preview": obj.has_preview,
     }
 
@@ -67,12 +66,7 @@ def _object_to_dict(obj: spec.ObjectSpec) -> dict[str, typing.Any]:
 def plan_to_dict(plan: spec.UploadPlan) -> dict[str, typing.Any]:
     """Serialise the whole plan to a plain, deterministic dict (the ``--json`` payload)."""
     return {
-        "crate": {
-            "name": plan.crate_name,
-            "is_aggregate": plan.is_aggregate,
-            "profile": plan.profile,
-            "n_runs": plan.n_runs,
-        },
+        "crate": {"name": plan.crate_name, "profile": plan.profile},
         "target": {"space": plan.space, "project": plan.project},
         "summary": _counts(plan),
         "warnings": {
@@ -100,15 +94,10 @@ def render_json(plan: spec.UploadPlan) -> str:
 
 def render_text(plan: spec.UploadPlan) -> str:
     """Return the human-readable ``--dry-run`` rendering of the plan."""
-    collection_of = {o.code: o.collection for o in plan.all_objects()}
-    negative_steps = {
-        w.object_code for w in plan.warnings if w.kind == spec.NEGATIVE_DURATION and w.object_code
-    }
     lines: list[str] = []
 
-    crate_kind = "aggregate" if plan.is_aggregate else "single-run"
     profile = f" ({plan.profile})" if plan.profile else ""
-    lines.append(f"Crate:   {plan.crate_name} → {crate_kind}, {plan.n_runs} run(s){profile}")
+    lines.append(f"Crate:   {plan.crate_name}{profile}")
     lines.append(f"Target:  /{plan.space}/{plan.project}")
 
     for collection in plan.collections:
@@ -118,7 +107,7 @@ def render_text(plan: spec.UploadPlan) -> str:
             if obj.kind == spec.FILE_KIND:
                 lines.extend(_render_file(obj))
             else:
-                lines.extend(_render_step(obj, collection_of, obj.code in negative_steps))
+                lines.extend(_render_step(obj))
 
     lines.append("")
     lines.extend(_render_summary(plan))
@@ -129,49 +118,26 @@ def _render_file(obj: spec.ObjectSpec) -> list[str]:
     """Render one file ENTRY block."""
     size = _human_size(obj.dataset.size) if obj.dataset else "—"
     dataset = f"+{obj.dataset.kind}" if obj.dataset else "MISSING (no dataset)"
-    tags = []
-    if obj.shared_run_count > 1:
-        tags.append(f"(shared by {obj.shared_run_count} runs)")
-    if obj.has_preview:
-        tags.append("[preview]")
-    suffix = ("  " + " ".join(tags)) if tags else ""
+    suffix = "  [preview]" if obj.has_preview else ""
     lines = [f"  {obj.object_type}  {obj.code:32} {obj.name:34} {size:>9}  {dataset}{suffix}"]
     if obj.children:
         lines.append(f"           children → {', '.join(obj.children)}")
     return lines
 
 
-def _render_step(obj: spec.ObjectSpec, collection_of: dict[str, str], negative: bool) -> list[str]:
+def _render_step(obj: spec.ObjectSpec) -> list[str]:
     """Render one EXPERIMENTAL_STEP block."""
     tag = "[synthetic wrapper]" if obj.synthetic else f"[job {obj.job_id}]"
     lines = [f"  {obj.object_type}  {obj.code:34} {obj.name:18} {tag}"]
     if obj.parents:
-        lines.append(
-            f"           parents  ← {_annotate(obj.parents, obj.collection, collection_of)}"
-        )
+        lines.append(f"           parents  ← {', '.join(obj.parents)}")
     if obj.children:
-        lines.append(
-            f"           children → {_annotate(obj.children, obj.collection, collection_of)}"
-        )
+        lines.append(f"           children → {', '.join(obj.children)}")
     start = obj.properties.get("start_date", "")
     end = obj.properties.get("end_date", "")
     finished = obj.properties.get("finished_flag", "")
     lines.append(f"           start_date {start}   end_date {end}   finished_flag {finished}")
-    if negative:
-        lines.append("           !! end_date precedes start_date — upstream bug; stored verbatim")
     return lines
-
-
-def _annotate(codes: tuple[str, ...], own_collection: str, collection_of: dict[str, str]) -> str:
-    """Render link targets, tagging any that live in a different collection."""
-    rendered = []
-    for code in codes:
-        other = collection_of.get(code)
-        if other and other != own_collection:
-            rendered.append(f"{code} ({other})")
-        else:
-            rendered.append(code)
-    return ", ".join(rendered)
 
 
 def _render_summary(plan: spec.UploadPlan) -> list[str]:
@@ -182,8 +148,6 @@ def _render_summary(plan: spec.UploadPlan) -> list[str]:
         f"({counts['entries']} {mapping.ENTRY_TYPE}, {counts['steps']} {mapping.STEP_TYPE}) · "
         f"{counts['datasets']} datasets · ~{_human_size(counts['total_bytes'])}",
     ]
-    warning_counts = plan.warning_counts()
-    negative = warning_counts.get(spec.NEGATIVE_DURATION, 0)
-    missing = warning_counts.get(spec.MISSING_FILE, 0)
-    lines.append(f"WARNINGS  {negative} negative step duration · {missing} missing file(s)")
+    missing = plan.warning_counts().get(spec.MISSING_FILE, 0)
+    lines.append(f"WARNINGS  {missing} missing file(s)")
     return lines

@@ -14,7 +14,6 @@ def test_boolean_properties_are_coerced_to_python_bool() -> None:
         preview=None,
         produced_by=(),
         consumed_by=(),
-        shared_run_count=1,
     )
     assert entry[mapping.PROP_SHOW_IN_OVERVIEW] == "false"  # plan keeps it a string
     converted = mapping.to_backend_properties(entry)
@@ -24,12 +23,11 @@ def test_boolean_properties_are_coerced_to_python_bool() -> None:
 
 def test_finished_flag_coerced_true() -> None:
     step = mapping.step_properties(
-        rule_name="create_mesh",
+        name="create_mesh_2",
         start_time="2026-06-30 18:59:12.000000",
         end_time="2026-06-30 18:59:13.000000",
         tools=(),
         action_id="#s1",
-        negative_duration=False,
     )
     assert step[mapping.FINISHED_FLAG] == "true"
     assert mapping.to_backend_properties(step)[mapping.FINISHED_FLAG] is True

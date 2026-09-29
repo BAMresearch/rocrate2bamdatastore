@@ -12,9 +12,7 @@ def _plan_with(objects: list[spec.ObjectSpec]) -> spec.UploadPlan:
         space="S",
         project="P",
         crate_name="c",
-        is_aggregate=False,
         profile=None,
-        n_runs=1,
         collections=[
             spec.CollectionSpec(code="RUN_X", collection_type="COLLECTION", objects=objects)
         ],
