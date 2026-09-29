@@ -696,6 +696,7 @@ collection, one required CLI flag, codes keyed by collection).
 | **3** | **done.** flat, single-collection model: `crate/reader.py` drops aggregate detection; `plan/naming.py` / `plan/planner.py` key codes off `--collection` instead of run key; `cli.py` gains required `--collection`, drops `--upload-subcrate-zips`; `plan/spec.py` / `render.py` drop `is_aggregate`/`n_runs`/`shared_run_count`. Reviewed by the Sonnet Lead reviewer (2026-09-25); no code findings, doc-staleness findings corrected in this same pass. **Live-write-confirmed against `playground` (2026-09-28)** — clean under the Fenics fixture. Timestamp "bug" warning removed (2026-09-28, verified across the full real dataset — never actually renders in openBIS, see §12 point 5). File and step codes corrected and then unified onto one convention — `<KIND>_<collection>_<sanitized RO-Crate @id>` — after `example/snakemake_wf` surfaced collisions (2026-09-29, §13.6). 78 tests pass, `README.md` updated to match. | done |
 | **4** | *(was Phase 3)* finalise the datamodel once the real object types are decided — adopt them in `mapping.py`; file the upstream bug reports | — |
 | **5** | *(was Phase 4, optional)* `provenance.jsonld` via rdflib → units; aggregate config/metric `PropertyValue`s → parameter objects — **note**: "aggregate" here was always about the *benchmark sweep's* config/metric properties, not the crate-nesting this section removes; revisit whether it still applies once Phase 3 lands | — |
+| **6** | **tool-agnosticism, starting with Nextflow (§14)** — make §1's premise true or scope it down honestly. Measured 2026-09-29: a Nextflow crate produces a plan but a *wrong* one, silently. Two of its six steps (a cycle check in `check_integrity`, wider timestamp parsing) close holes in guarantees this document already makes and are worth doing regardless. **Not blocked** — unlike 4 and 5, actionable now; touches only `crate/` + `plan/` | no |
 
 ### 13.6 Correction — one convention for both kinds, keyed off the RO-Crate `@id`
 
@@ -752,47 +753,111 @@ collisions, then a consistency pass:
 
 ---
 
-## 14. Tool-agnosticism check — a Nextflow crate (2026-09-29)
+## 14. Phase 6 — tool-agnosticism, starting with Nextflow
 
-§1 premises that targeting the *crate* rather than the workflow tool makes any
-crate-emitting workflow uploadable. That was only ever tested against
-`snakemake-report-plugin-metadata4ing` output. To test the claim, a crate produced by **Nextflow**
-for the same Fenics example was trimmed into `tests/test_data/fenics_nextflow_rocrate.zip`
-(`build_nextflow_fixture.py`, metadata kept byte-identical) and run through `--dry-run`.
+§1 premises that targeting the *crate* rather than the workflow tool makes any crate-emitting
+workflow uploadable. That was only ever exercised against `snakemake-report-plugin-metadata4ing`
+output. This phase makes the premise true — or scopes it down honestly.
 
-**Result: it exits 0 and produces a plan — but the plan is wrong, so the claim does not hold
-today.** "No errors" is not the same as "works"; every defect below is silent.
+**Not blocked.** Unlike Phase 4 (waiting on the final datamodel decision) and Phase 5 (optional),
+everything here is actionable now and touches only `crate/` + `plan/`.
 
-The crate is structurally different in ways the reader/parser were never built for. It conforms to
-`wfrun/provenance/0.1` (not `0.5`) and, critically, **does not use `FormalParameter` to declare step
-inputs/outputs** — it has one `FormalParameter` in the whole graph, where the Snakemake crate has
-eight per run. `CreateAction.object` / `result` instead point straight at file URIs and internal
-`#task/<hash>/…` ids.
+### 14.1 What was measured (2026-09-29)
 
-| # | Defect | Evidence | Root cause |
-|---|---|---|---|
-| 1 | **3 declared files reported `MISSING`, but are present in the zip** — their datasets would silently not be uploaded | `create_mesh.py`, `run_simulation.py`, `parameters_1_1.json` all resolve in the archive | Their `@id` is an absolute `file:///home/runner/…` CI path, not a crate-relative one. `planner._hash_files` does `crate.root / file.id`, which cannot resolve it. |
-| 2 | **Object codes up to 148 characters**, embedding the CI machine's absolute filesystem path | longest: `FILE_NEXTFLOW_TEST_FILE_HOME_RUNNER_WORK_LINEAR_ELASTIC_…_RUN_SIMULATION_PY` | Same `file:///` ids, sanitized into the code by §13.2. openBIS sample codes are length-limited (typically 60), so these would likely be **rejected at write time** — the offline fake backend does not model that limit. |
-| 3 | **Self-cycles**: three `publish` steps carry the *same* file as both parent and child | e.g. `…PUBLISH_…_MESH_MSH` has `FILE_…_MESH_MSH` in both | Nextflow's `publish` action has `object: #task/…/mesh.msh` and `result: mesh.msh`; both resolve to the one ENTRY. **`check_integrity()` does not catch this** — it tests for dangling refs and duplicate codes, not cycles. A gap in our own guard, independent of Nextflow. |
-| 4 | **`start_date` / `end_date` not in openBIS TIMESTAMP format** | the run step gets `2026-08-18T13:58:21.659940212Z` verbatim; the other five get `''` | `util/timestamps.localize_berlin` cannot parse ISO-8601 with `Z` + 9-digit nanoseconds, so §5's fallback passes the raw string through. Nextflow task actions carry no `startTime`/`endTime` at all. |
-| 5 | **Workflow plumbing uploaded as science**: three `publish` pseudo-steps become `EXPERIMENTAL_STEP`s | `publish` × 3 in the plan | They are `CreateAction`s, so the parser treats them as computation steps. Nothing distinguishes them structurally from a real step the way `is_synthetic` distinguishes the Snakemake wrapper. |
+A Nextflow crate for the same Fenics example was trimmed into
+`tests/test_data/fenics_nextflow_rocrate.zip` (`build_nextflow_fixture.py`, 130 kB → 36 kB,
+`ro-crate-metadata.json` byte-identical) and run through `--dry-run`.
 
-### What this would take
+**It exits 0 and produces a plan, but the plan is wrong.** Every defect is silent, so an
+exit-code check is not a sufficient test:
 
-Not a one-file change. Roughly, in increasing order of commitment:
+| # | Defect | Evidence |
+|---|---|---|
+| 1 | **3 declared files reported `MISSING` though present in the zip** — their datasets would silently not upload | `create_mesh.py`, `run_simulation.py`, `parameters_1_1.json` all resolve in the archive |
+| 2 | **Object codes up to 148 chars**, embedding the CI machine's absolute path | `FILE_NEXTFLOW_TEST_FILE_HOME_RUNNER_WORK_LINEAR_ELASTIC_…_RUN_SIMULATION_PY`. openBIS sample codes are length-limited (typically 60), so these would likely be **rejected at write time** — the offline fake backend does not model that limit |
+| 3 | **Self-cycles**: three `publish` steps carry the same file as both parent *and* child | e.g. `…PUBLISH_…_MESH_MSH` has `FILE_…_MESH_MSH` in both. **`check_integrity()` does not catch this** — it tests dangling refs and duplicate codes, not cycles |
+| 4 | **`start_date`/`end_date` not in openBIS TIMESTAMP format** | the run step gets `2026-08-18T13:58:21.659940212Z` verbatim; the other five get `''` |
+| 5 | **Tool plumbing uploaded as science**: three `publish` pseudo-steps become `EXPERIMENTAL_STEP`s | `publish` × 3 in the plan |
 
-1. **Resolve `@id`s to archive paths properly** — handle `file://` URIs and fall back to locating the
-   declared `name` within the crate. Fixes defects 1 and 2 together, since the code is minted from
-   the same resolved id.
-2. **Widen timestamp parsing** to ISO-8601 with `Z` and sub-second precision beyond microseconds
-   (defect 4), and decide what `start_date` should be when a step declares no time at all.
-3. **Add a cycle check to `check_integrity()`** (defect 3) — worth doing regardless of Nextflow,
-   since it is a hole in the guarantee §2 advertises.
-4. **Decide the policy on tool plumbing** (defect 5) — either a structural rule for "this action is
-   not a computation step", or accept the noise.
-5. **Cap/hash over-long object codes**, once (1) no longer produces them by accident.
+### 14.2 The structural reading — smaller than it first looked
 
-Until then, the honest scope is **crates from `snakemake-report-plugin-metadata4ing`**; §1's
-tool-agnosticism is a design *aim*, verified for one producer only. The fixture and
-`build_nextflow_fixture.py` are committed so this stays reproducible, but **no test asserts on the
-Nextflow crate yet** — adding one would pin in the current broken behaviour.
+An earlier draft of this section called the difference fundamental ("does not use
+`FormalParameter`"). **That was the wrong emphasis.** Nextflow's model is semantically the *same* as
+Snakemake's — `CreateAction.object` = inputs, `result` = outputs. What differs is one hop of
+indirection, plus an aliasing concept:
+
+| | Snakemake / metadata4ing | Nextflow |
+|---|---|---|
+| step → file | via a `FormalParameter` (`workExample`, else its `name`) | **directly** at the referent's `@id` |
+| file identity | one `File` per path | a file can appear **twice**: as a `#task/<hash>/<name>` `CreativeWork` (the work-dir copy) *and* as a `File` (the published copy) |
+| what `publish` does | n/a | bridges the two: `object` = the `#task/…` copy, `result` = the published `File` |
+
+Measured on the fixture, every `object`/`result` reference resolves to exactly one of:
+
+- a **`File` entity directly** (either `file:///…` for workflow sources, or crate-relative for
+  published outputs),
+- a **`#task/<hash>/<name>` `CreativeWork`** — carrying the *same* `name` and `encodingFormat` as
+  its published `File` twin, i.e. the same logical file at an earlier lifecycle stage,
+- or (once) a `PropertyValue` for a non-file parameter.
+
+That explains defects 3 and 5 exactly. `create_mesh`'s output is the `#task/…` copy while
+`run_simulation`'s input is the same `#task/…` copy — so **the real provenance chain is already
+expressible**; our parser just collapses both onto the published file via a `name` fallback, which
+is also what makes `publish` look like a self-cycle. Treat `#task/X/f` as an **alias of** its
+published `File` and the chain links correctly, while `publish` collapses to a no-op worth dropping
+rather than uploading.
+
+So this is a scoped parser change, not a redesign.
+
+### 14.3 Open questions (being chased with the crate's authors)
+
+Both affect the work below; **do not design around guesses**:
+
+1. **Why are some `@id`s absolute `file:///home/runner/…` CI paths** rather than crate-relative?
+   The files themselves *are* in the zip. If this is a bug in the crate generator it may simply be
+   fixed upstream, which would dissolve defects 1 and 2 without any change here — so confirm before
+   building path-rewriting machinery.
+2. **What are the `publish` actions for**, and are they intended as provenance or as tool
+   bookkeeping? 14.2 reads them structurally as bookkeeping, but that is inference from one crate,
+   not a statement from the producer.
+
+### 14.4 Scope of work
+
+Ordered so that the cheapest, most general wins land first. Items 1 and 2 are worth doing
+**regardless of Nextflow** — they close real holes in guarantees this document already makes.
+
+| Step | Work | Why it stands alone |
+|---|---|---|
+| 1 | **Cycle check in `check_integrity()`** — reject an object that is both parent and child of the same other object | §2 advertises link integrity as an *assertable property*; cycles are a hole in it (defect 3) |
+| 2 | **Widen timestamp parsing** to ISO-8601 with `Z` and sub-second precision beyond microseconds; decide what `start_date` should be when a step declares no time at all | §12 point 1 fixed the *output* format; the *input* side still only accepts the Snakemake shapes (defect 4) |
+| 3 | **Resolve a step reference to the file it means** — follow a direct `File` reference, and treat a `#task/<hash>/<name>` `CreativeWork` as an alias of its published twin | fixes the broken chain and, with it, defects 3 and 5 at the source |
+| 4 | **Resolve an `@id` to an archive path** — handle `file://` and fall back to locating the declared `name` in the crate | fixes defects 1 and 2 together (the code is minted from the same resolved id). **Gate on open question 1** |
+| 5 | **Decide the tool-plumbing policy** — a structural rule for "this `CreateAction` is not a computation step", or accept the noise | **Gate on open question 2**; `is_synthetic` is the existing precedent for a structural rule |
+| 6 | **Cap or hash over-long object codes** | defensive; only reachable by accident once (4) lands, but openBIS's limit is real |
+
+### 14.5 Testing
+
+`tests/test_data/fenics_nextflow_rocrate.zip` and `build_nextflow_fixture.py` are **already
+committed** so the finding stays reproducible — but **no test asserts on them yet, deliberately**:
+today they would pin in the broken behaviour. Tests get written as each step above lands, asserting
+the corrected behaviour. At minimum, by the end of the phase:
+
+- the Nextflow crate's `create_mesh` → `mesh.msh` → `run_simulation` chain links, exactly as the
+  §10 row already demands for the Snakemake crate;
+- no object is its own parent-and-child (step 1, as a plan-level property, not a fixture assertion);
+- no file declared in the crate is reported `MISSING` while present in the archive.
+
+Both fixtures then run through the same assertions wherever the expected behaviour is
+producer-independent — which is the only real proof that §1's premise holds.
+
+### 14.6 Process, per `CLAUDE.md`
+
+(a) Implement on its own branch (the measurement above is on `nextflow-crate-compat`).
+(b) Before declaring it done, **spawn a "Lead reviewer" subagent using Sonnet** per `reviewers.md`.
+(c) Apply the review's corrections.
+(d) **`pytest` must pass** before the commit.
+(e) Commit after (b)–(d), one commit per self-contained step above.
+
+Until this phase lands, the honest scope in `README.md` and `CLAUDE.md` is **crates from
+`snakemake-report-plugin-metadata4ing`**; §1's tool-agnosticism is a design *aim*, verified for one
+producer only.
