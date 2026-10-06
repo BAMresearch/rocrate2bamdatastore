@@ -803,37 +803,87 @@ Measured on the fixture, every `object`/`result` reference resolves to exactly o
 That explains defects 3 and 5 exactly. `create_mesh`'s output is the `#task/…` copy while
 `run_simulation`'s input is the same `#task/…` copy — so **the real provenance chain is already
 expressible**; our parser just collapses both onto the published file via a `name` fallback, which
-is also what makes `publish` look like a self-cycle. Treat `#task/X/f` as an **alias of** its
-published `File` and the chain links correctly, while `publish` collapses to a no-op worth dropping
-rather than uploading.
+is also what makes `publish` look like a self-cycle.
 
 So this is a scoped parser change, not a redesign.
 
-### 14.3 Open questions (being chased with the crate's authors)
+> **Partially superseded by §14.3.** The reading above is right that `#task/X/f` is an alias of a
+> published `File`, and that the `name` fallback is the bug. But this section originally concluded
+> that `publish` actions were therefore "a no-op worth dropping" — **that was wrong**, and §14.3
+> disproves it by measurement: the `publish` action is the *only* thing that says *which* published
+> file a `#task/X/f` alias refers to (its `name` is just a leaf, and several files share it). They
+> must be consumed as an alias table, not discarded. §14.3 also shows the self-cycle in §14.1
+> depended on `publishDir` pointing at the crate root; with `publishDir` to a subdirectory the
+> cycles vanish but no links form at all.
 
-Both affect the work below; **do not design around guesses**:
+### 14.3 Second measurement — our own Nextflow workflow (2026-10-06)
 
-1. **Why are some `@id`s absolute `file:///home/runner/…` CI paths** rather than crate-relative?
-   The files themselves *are* in the zip. If this is a bug in the crate generator it may simply be
-   fixed upstream, which would dissolve defects 1 and 2 without any change here — so confirm before
-   building path-rewriting machinery.
-2. **What are the `publish` actions for**, and are they intended as provenance or as tool
-   bookkeeping? 14.2 reads them structurally as bookkeeping, but that is inference from one crate,
-   not a statement from the producer.
+The findings above came from one externally-produced crate, which left open whether they were
+artifacts of that particular CI run. So `example/nextflow_wf/` was built: a 1:1 Nextflow port of
+`example/snakemake_wf/Snakefile` (same scripts, inputs, and 42 published files), run locally with
+Nextflow 26.04.6 + `nf-prov@1.7.0`, and both crates uploaded in `--dry-run`.
+
+**The defects reproduce, and the picture is worse than §14.1 suggested:**
+
+| | Snakemake | Nextflow |
+|---|---|---|
+| objects | 53 (36 ENTRY, 17 STEP) | 113 (54 ENTRY, **59** STEP — 42 of them `publish`) |
+| datasets | 36 | 45 |
+| files wrongly reported `MISSING` | 0 | **9** (all present on disk) |
+| steps with any provenance link | all real ones | **0 of 59** |
+| total edges in the plan | many | **4** (only the `main.nf` → script spine) |
+
+So on a crate we produced ourselves, from a workflow we control, **the provenance graph is empty**.
+That is the tool's whole purpose, so Nextflow crates are not usable until Phase 6 lands.
+
+**A lead tested and rejected.** `nf-prov` emits *"Could not identify process definition … resulting
+RO-Crate may be invalid (hint: define each process in a separate module script)"*. Splitting all
+four processes into `modules/*.nf` silences the warning but leaves the result **identical** (still
+0/59 linked, same 9 missing). Worth recording so nobody re-spends the time.
+
+#### Both §14.3 questions are now answered — by measurement, not by asking
+
+1. **The absolute `file:///…` ids are not a CI artifact.** Run locally, they contain the
+   *developer's own* path (`file:///home/araderma/Documents/…`). This is systematic `nf-prov`
+   behaviour for inputs staged from **outside the work directory** — so defects 1 and 2 will not
+   dissolve upstream, and step 4 below is **un-gated and required**.
+2. **`publish` actions are load-bearing, not bookkeeping.** §14.2 guessed they were plumbing worth
+   dropping. **That was wrong.** A task's `result` points at a `#task/<hash>/<leaf>` `CreativeWork`
+   carrying *only* the leaf name — and five distinct files here are called `mesh.msh`. The **only**
+   thing mapping a task output to its published path is the matching `publish` action
+   (`object: #task/<hash>/mesh.msh` → `result: results/mesh_3/mesh.msh`). Measured: that bridge
+   covers **all 42 task outputs with none unresolved**. Discarding `publish` actions would make
+   outputs unresolvable in principle.
+
+   Consequence for the design: resolving a Nextflow output is a **two-hop** traversal
+   (`task.result` → `#task/X/f` → the `publish` action whose `object` is `#task/X/f` → its
+   `result`), structurally unlike Snakemake's single `FormalParameter` hop. The `publish` actions
+   should be **consumed as an alias table and then not uploaded as steps** — which also removes 42
+   of the 59 spurious `EXPERIMENTAL_STEP`s.
+
+   Still worth confirming with the producers: whether this two-hop shape is guaranteed by the
+   `wrroc` profile or incidental to `nf-prov` 1.7.0.
+
+**Also observed (not an uploader concern, but a footgun):** `nf-prov` **overwrites
+`nextflow.config`** in place with the resolved configuration — comments stripped, generated keys
+added. That is why the reference crate's config looks machine-generated. Documented in
+`example/nextflow_wf/readme.md`; it clobbers the committed file on every run.
 
 ### 14.4 Scope of work
 
-Ordered so that the cheapest, most general wins land first. Items 1 and 2 are worth doing
-**regardless of Nextflow** — they close real holes in guarantees this document already makes.
+Revised after the §14.3 measurement — nothing is gated on an upstream answer any more, and step 3
+grew from "alias lookup" into a two-hop traversal. Ordered so the cheapest, most general wins land
+first; **steps 1 and 2 are worth doing regardless of Nextflow**, since they close holes in
+guarantees this document already makes.
 
-| Step | Work | Why it stands alone |
+| Step | Work | Notes |
 |---|---|---|
-| 1 | **Cycle check in `check_integrity()`** — reject an object that is both parent and child of the same other object | §2 advertises link integrity as an *assertable property*; cycles are a hole in it (defect 3) |
-| 2 | **Widen timestamp parsing** to ISO-8601 with `Z` and sub-second precision beyond microseconds; decide what `start_date` should be when a step declares no time at all | §12 point 1 fixed the *output* format; the *input* side still only accepts the Snakemake shapes (defect 4) |
-| 3 | **Resolve a step reference to the file it means** — follow a direct `File` reference, and treat a `#task/<hash>/<name>` `CreativeWork` as an alias of its published twin | fixes the broken chain and, with it, defects 3 and 5 at the source |
-| 4 | **Resolve an `@id` to an archive path** — handle `file://` and fall back to locating the declared `name` in the crate | fixes defects 1 and 2 together (the code is minted from the same resolved id). **Gate on open question 1** |
-| 5 | **Decide the tool-plumbing policy** — a structural rule for "this `CreateAction` is not a computation step", or accept the noise | **Gate on open question 2**; `is_synthetic` is the existing precedent for a structural rule |
-| 6 | **Cap or hash over-long object codes** | defensive; only reachable by accident once (4) lands, but openBIS's limit is real |
+| 1 | **Cycle check in `check_integrity()`** — reject an object that is both parent and child of the same other object | §2 advertises link integrity as an *assertable property*; cycles are a hole in it. Stands alone (defect 3) |
+| 2 | **Widen timestamp parsing** to ISO-8601 with `Z` and sub-second precision beyond microseconds; decide what `start_date` should be when a step declares no time at all (58 of 59 steps here declare none) | §12 point 1 fixed the *output* format; the *input* side still only accepts the Snakemake shapes. Stands alone (defect 4) |
+| 3 | **Resolve a step reference to the file it means.** Two cases: a **direct `File` reference** → use its `@id` (not its `name`, which is what currently breaks inputs); a **`#task/<hash>/<leaf>` `CreativeWork`** → follow the matching `publish` action to the published `File`. Build the `publish` bridge as an alias table first, then resolve | **The core fix** — without it the graph is empty (§14.3). Verified the bridge covers all 42 outputs. Replaces the naive `name` fallback in `parser._param_path` |
+| 4 | **Consume `publish` actions as aliases, do not upload them as steps** | Falls out of step 3. Removes 42 of 59 spurious `EXPERIMENTAL_STEP`s. **No longer gated** — §14.3 settled what they are |
+| 5 | **Resolve an `@id` to an archive path** — handle `file://` and fall back to locating the declared `name` within the crate | fixes defects 1 and 2 together (the code is minted from the same resolved id). **No longer gated** — §14.3 proved these paths are systematic, not a CI artifact |
+| 6 | **Cap or hash over-long object codes** | defensive; mostly unreachable once (5) lands, but openBIS's limit is real and the fake backend does not model it |
 
 ### 14.5 Testing
 

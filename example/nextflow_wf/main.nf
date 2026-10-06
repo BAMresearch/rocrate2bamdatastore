@@ -33,7 +33,7 @@ params.outdir = "${projectDir}/results"
 process GenerateMesh {
     tag "$name"
     conda "${projectDir}/envs/dummy.yml"
-    publishDir "${params.outdir}/${name}", mode: 'copy'
+    publishDir path: { "${params.outdir}/${name}" }, mode: 'copy'
 
     input:
     tuple val(name), path(input_yaml)
@@ -52,7 +52,7 @@ process GenerateMesh {
 process RunSimulation {
     tag "$name"
     conda "${projectDir}/envs/dummy.yml"
-    publishDir "${params.outdir}/${name}", mode: 'copy'
+    publishDir path: { "${params.outdir}/${name}" }, mode: 'copy'
 
     input:
     tuple val(name), path(mesh_yaml), path(mesh_file)
@@ -71,7 +71,7 @@ process RunSimulation {
 process PostProcessing {
     tag "$name"
     conda "${projectDir}/envs/dummy.yml"
-    publishDir "${params.outdir}/${name}", mode: 'copy'
+    publishDir path: { "${params.outdir}/${name}" }, mode: 'copy'
 
     input:
     tuple val(name), path(sim_yaml), path(sim_file)

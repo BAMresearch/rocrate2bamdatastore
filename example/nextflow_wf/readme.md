@@ -45,6 +45,13 @@ Produces:
 - **`ro-crate-metadata.json`** in this directory — the crate
 - `work/` and `.nextflow/` — Nextflow's scratch and state (both gitignored)
 
+> ⚠️ **`nf-prov` overwrites `nextflow.config`.** It records the *resolved* configuration for the
+> crate by rewriting this file in place — comments gone, generated keys (`runName`, `workDir`,
+> `poolSize`, …) added, and any `-c override.config` you passed baked in. The committed version is
+> therefore clobbered by every run. Restore it with `git checkout -- nextflow.config` before
+> committing anything else from this folder. (This is also why the reference crate's
+> `nextflow.config` looks machine-generated.)
+
 2. upload with `rocrate2openbis`
 
 `nf-prov` writes a bare `ro-crate-metadata.json` next to `main.nf` rather than a packaged `.zip`.
@@ -62,21 +69,36 @@ To re-run from scratch, delete `results/`, `work/`, `.nextflow/` and `ro-crate-m
 Re-running the uploader into the same `--collection` is a no-op by design (see the main
 [`README.md`](../../README.md) → *Re-running is safe*).
 
-### what to compare, and expected differences
+### measured result — the uploader does not handle this crate yet
 
-Phase 6 (`IMPLEMENTATION_PLAN.md` §14) is open precisely because a Nextflow crate exercises paths
-the uploader was never built for. When comparing the two crates, these differences are **expected
-and are not uploader bugs**:
+Both workflows were run and both crates uploaded in `--dry-run` on 2026-10-06. Same workflow, same
+scripts, same 42 published files:
 
-- **Log files appear in the Nextflow crate.** Both workflows write `log_*.log` into `results/`, but
-  Snakemake's `log:` outputs are not declared in its crate, whereas these are declared process
-  outputs and so do appear. An engine/plugin difference, not ours.
-- **`publish` steps.** `publishDir` makes Nextflow record a `publish` action per published file,
-  which currently shows up as an extra `EXPERIMENTAL_STEP`. What those actions are *for* is an open
-  question in §14.3.
-- **No `Snakefile` → script spine.** That link topology (§6) is specific to how the Snakemake crate
-  declares its workflow file; `main.nf` is the `mainEntity` here but the spine is not reconstructed.
+| | Snakemake | Nextflow |
+|---|---|---|
+| objects | 53 (36 ENTRY, 17 STEP) | 113 (54 ENTRY, **59** STEP — 42 of them `publish`) |
+| datasets | 36 | 45 |
+| files wrongly reported `MISSING` | 0 | **9** (all present on disk) |
+| steps with any provenance link | all real ones | **0 of 59** |
 
-If the dry-run reports files as `MISSING` that plainly exist, or object codes that look absurdly
-long, that is defect 1/2 in §14.1 — already known, being chased upstream, **not** something to
-debug here.
+**The provenance graph comes out empty** — which is the entire point of the tool, so this crate is
+not usable yet. It exits 0, so an exit-code check will not catch it. Details and the planned fix are
+in `IMPLEMENTATION_PLAN.md` §14 (Phase 6); the short version:
+
+- **Inputs** (`CreateAction.object`) point at `file:///…` absolute paths — *your* machine's paths,
+  which is how `nf-prov` records inputs staged from outside the work directory. They are real `File`
+  entities, but the uploader matches them by `name` rather than `@id`, so nothing resolves. Same
+  cause as the over-long object codes.
+- **Outputs** (`result`) point at `#task/<hash>/<leaf>` placeholders carrying only the leaf name —
+  and five different files here are called `mesh.msh`. Resolving one requires following the matching
+  **`publish`** action, which maps it to the published path. Measured: that bridge covers all 42
+  outputs with none unresolved — so `publish` actions are *load-bearing*, not noise.
+
+A lead that did **not** help, so you need not retry it: `nf-prov` warns *"Could not identify process
+definition … resulting RO-Crate may be invalid (hint: define each process in a separate module
+script)"*. Splitting all four processes into `modules/*.nf` silences the warning but leaves the
+result identical — still 0/59 linked.
+
+One difference that is genuinely **not** an uploader bug: **log files appear in the Nextflow crate**
+but not the Snakemake one. Both workflows write `log_*.log`, but Snakemake's `log:` outputs are not
+declared in its crate, whereas these are declared process outputs. Engine/plugin difference.
