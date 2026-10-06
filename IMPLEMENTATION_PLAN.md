@@ -908,6 +908,55 @@ falling back to locating the declared `name` within the crate. Related open upst
 [nf-prov#41](https://github.com/nextflow-io/nf-prov/issues/41), "WRROC has invalid hasParts for some
 nf-core pipelines", whose symptom (entities referenced but absent from the payload) is our defect 1.
 
+#### How to cut the absolute paths down — longest-suffix match, prototyped and verified
+
+Since the producer's root cannot be configured away (above) and **is not recorded anywhere in the
+crate** — it appears only inside the absolute `@id`s themselves — do not try to reconstruct it.
+Match each id against **what the archive actually contains**, longest path suffix first:
+
+```
+file:///home/araderma/…/nextflow_wf/inputs/mesh_1/input.yaml
+  try  home/araderma/…/inputs/mesh_1/input.yaml   not in archive
+  …
+  try  inputs/mesh_1/input.yaml                   ✓ in archive  → use this
+```
+
+No knowledge of the producer's filesystem is needed, and it self-validates: if nothing matches, the
+file genuinely is not in the crate, so `MISSING_FILE` is then *honest*.
+
+**The suffix must be a path, not the basename.** An earlier draft of step 5 said "fall back to
+locating the declared `name`" — too weak: `name` is only the leaf, and **45 of the 54 File entities
+in the example crate have a basename shared with at least one other file** (five `input.yaml`, five
+`mesh.msh`, …). Basename matching would mis-resolve most of them.
+
+**Prototyped against `example/nextflow_wf`'s crate** (2026-10-06), combining this with the
+`publish`-as-alias-table reading:
+
+| | today | with the design |
+|---|---|---|
+| File `@id`s resolved to archive paths | 45 / 54 | **54 / 54** |
+| steps uploaded | 59 (42 of them `publish`) | **17** |
+| edges in the plan | 4 | **139** |
+| steps with links | 0 / 59 | **17 / 17** |
+
+and the chain links end to end, e.g. for `mesh_1`:
+
+```
+inputs/mesh_1/input.yaml + scripts/meshing.py
+  → GenerateMesh  → mesh_1/output_mesh.yaml, mesh_1/mesh.msh
+  → RunSimulation → mesh_1/output_sim.yaml, mesh_1/sim.xdmf
+  → PostProcessing→ mesh_1/output_post.yaml
+  → ConvergencePlot (all five) → convergence_plot.png
+```
+
+`mesh.msh` is `GenerateMesh`'s output *and* `RunSimulation`'s input — the one ENTRY, two roles
+property that §7 exists to preserve, now holding for a Nextflow crate too.
+
+*Caveat to handle in implementation:* longest-suffix matching is ambiguous in principle if two
+archive paths share a suffix. In practice published outputs are already crate-relative and never
+need resolving — only the workflow-external inputs (`scripts/`, `inputs/`) do. Resolve
+deterministically (longest match; raise on a genuine tie) rather than silently picking one.
+
 ### 14.4 Scope of work
 
 Revised after the §14.3 measurement — nothing is gated on an upstream answer any more, and step 3
@@ -921,7 +970,7 @@ guarantees this document already makes.
 | 2 | **Widen timestamp parsing** to ISO-8601 with `Z` and sub-second precision beyond microseconds; decide what `start_date` should be when a step declares no time at all (58 of 59 steps here declare none) | §12 point 1 fixed the *output* format; the *input* side still only accepts the Snakemake shapes. Stands alone (defect 4) |
 | 3 | **Resolve a step reference to the file it means.** Two cases: a **direct `File` reference** → use its `@id` (not its `name`, which is what currently breaks inputs); a **`#task/<hash>/<leaf>` `CreativeWork`** → follow the matching `publish` action to the published `File`. Build the `publish` bridge as an alias table first, then resolve | **The core fix** — without it the graph is empty (§14.3). Verified the bridge covers all 42 outputs. Replaces the naive `name` fallback in `parser._param_path` |
 | 4 | **Consume `publish` actions as aliases, do not upload them as steps** | Falls out of step 3. Removes 42 of 59 spurious `EXPERIMENTAL_STEP`s. **No longer gated** — §14.3 settled what they are |
-| 5 | **Resolve an `@id` to an archive path** — handle `file://` (and possibly `https://` repo URLs) and fall back to locating the declared `name` within the crate | fixes defects 1 and 2 together (the code is minted from the same resolved id). **No longer gated, and cannot be delegated upstream**: §14.3 proved the paths are systematic, and there is no Nextflow/`nf-prov` option to make them relative — the behaviour is hardcoded in Nextflow core's `PathNormalizer` |
+| 5 | **Resolve an `@id` to an archive path** by **longest path-suffix match against the archive contents** (not the basename — 45 of 54 are ambiguous by basename). Handles `file://` and `https://` repo URLs alike, since neither is crate-relative | fixes defects 1 and 2 together (the code is minted from the same resolved id). **Cannot be delegated upstream** — no Nextflow/`nf-prov` option exists; the behaviour is hardcoded in Nextflow core's `PathNormalizer`. Prototyped: resolves 54/54 (§14.3) |
 | 6 | **Cap or hash over-long object codes** | defensive; mostly unreachable once (5) lands, but openBIS's limit is real and the fake backend does not model it |
 
 ### 14.5 Testing

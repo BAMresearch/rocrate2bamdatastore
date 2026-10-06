@@ -36,8 +36,14 @@ example/snakemake_wf/results/
 example/snakemake_wf/wf_rocrate/
 example/snakemake_wf/wf_rocrate.zip
 #
-# Nextflow — nf-prov writes ro-crate-metadata.json in place (so the crate *is* the
-# directory, see its readme step 2); work/ is Nextflow's scratch.
-example/nextflow_wf/results/
-example/nextflow_wf/work/
-example/nextflow_wf/ro-crate-metadata.json
+# Nextflow — the output directory is user-chosen (`--outdir`), so naming the generated
+# paths is unreliable. Allowlist the sources instead and ignore everything else: that
+# covers work/, ro-crate-metadata.json, and whatever --outdir was set to.
+# A new *source* file here must be added as a `!` line below.
+example/nextflow_wf/*
+!example/nextflow_wf/main.nf
+!example/nextflow_wf/nextflow.config
+!example/nextflow_wf/readme.md
+!example/nextflow_wf/scripts/
+!example/nextflow_wf/inputs/
+!example/nextflow_wf/envs/
