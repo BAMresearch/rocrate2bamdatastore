@@ -21,13 +21,23 @@ fenics-aggregate-rocrate/
 # Reference-only clone (do not modify / commit)
 NFDI4IngModelValidationPlatform/
 
-# Snakemake's own state/cache directory — always generated, never source.
+# Workflow engines' own state/cache directories — always generated, never source.
 .snakemake/
+.nextflow/
+.nextflow.log*
 
-# Output of running the example workflow (example/snakemake_wf/readme.md). Its *sources*
-# (Snakefile, scripts/, inputs/, envs/) are committed; everything the chain produces is not.
-# Regenerate with the readme's steps 1-2. The wf_rocrate name comes from that readme's
-# --report-metadata4ing-filename; adjust these two lines if you pass a different one.
+# Output of running the example workflows (example/*/readme.md). Their *sources*
+# (Snakefile / main.nf, scripts/, inputs/, envs/) are committed; everything the chains
+# produce is not. Regenerate with each readme's steps.
+#
+# Snakemake — the wf_rocrate name comes from its readme's --report-metadata4ing-filename;
+# adjust these two lines if you pass a different one.
 example/snakemake_wf/results/
 example/snakemake_wf/wf_rocrate/
 example/snakemake_wf/wf_rocrate.zip
+#
+# Nextflow — nf-prov writes ro-crate-metadata.json in place (so the crate *is* the
+# directory, see its readme step 2); work/ is Nextflow's scratch.
+example/nextflow_wf/results/
+example/nextflow_wf/work/
+example/nextflow_wf/ro-crate-metadata.json
