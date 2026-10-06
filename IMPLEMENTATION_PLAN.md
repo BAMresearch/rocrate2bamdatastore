@@ -869,6 +869,45 @@ four processes into `modules/*.nf` silences the warning but leaves the result **
 added. That is why the reference crate's config looks machine-generated. Documented in
 `example/nextflow_wf/readme.md`; it clobbers the committed file on every run.
 
+#### Can the absolute paths be configured away? No (checked 2026-10-06)
+
+Checked the `nf-prov` docs, its issue tracker, and the source. **There is no option**, and the
+behaviour is not even `nf-prov`'s — it is Nextflow core's `nextflow.util.PathNormalizer`, which
+`WrrocRenderer` uses via `@Delegate`. Its rule, in order:
+
+1. path under `workDir` → prefix replaced with `work` → **relative**
+2. path under `projectDir` **and** the pipeline has a resolvable git repository → a **source-control
+   URL**
+3. path starts with `/` → prepend `file://` → **absolute URI** ← our inputs land here
+4. otherwise → unchanged
+
+Published *outputs* take a different path entirely: `nf-prov` relativizes them itself against the
+crate directory (`crateDir.relativize(target)`), which is why `results/mesh_3/mesh.msh` comes out
+relative while `scripts/meshing.py` comes out absolute. Two separate code paths, only one of which
+is crate-aware.
+
+The documented `prov.formats.wrroc` options are `agent.*`, `organization.*`, `license`,
+`publisher`, `file`, `overwrite` — **none concern paths**.
+
+**Tested and rejected:** setting `outputDir = "$launchDir"` (on the theory that paths under
+`outputDir` get relativized). No effect — 9 ids still absolute. `PathNormalizer` never consults
+`outputDir`.
+
+**The one real lever, and it is only partial.** Branch 2 above is what the run-time warning
+*"Could not determine pipeline repository URL … launch the pipeline with canonical URL (e.g.
+`nextflow run nextflow-io/hello`)"* refers to. Launching via a canonical repo URL makes
+`projectDir` paths resolve to repository source URLs instead of local `file://` ones. That would
+shorten the ids, drop the machine-specific prefix, and make them stable across machines — but they
+are **still not crate-relative**, so the uploader still cannot resolve them to bytes in the archive.
+It arguably makes defect 1 *more honest* (the file genuinely is not in the crate; it is referenced
+remotely) without making it go away.
+
+**Consequence for step 5 below: it cannot be delegated upstream.** The uploader must resolve a
+non-crate-relative `@id` itself — handling `file://` and potentially `https://` repo URLs — by
+falling back to locating the declared `name` within the crate. Related open upstream issue:
+[nf-prov#41](https://github.com/nextflow-io/nf-prov/issues/41), "WRROC has invalid hasParts for some
+nf-core pipelines", whose symptom (entities referenced but absent from the payload) is our defect 1.
+
 ### 14.4 Scope of work
 
 Revised after the §14.3 measurement — nothing is gated on an upstream answer any more, and step 3
@@ -882,7 +921,7 @@ guarantees this document already makes.
 | 2 | **Widen timestamp parsing** to ISO-8601 with `Z` and sub-second precision beyond microseconds; decide what `start_date` should be when a step declares no time at all (58 of 59 steps here declare none) | §12 point 1 fixed the *output* format; the *input* side still only accepts the Snakemake shapes. Stands alone (defect 4) |
 | 3 | **Resolve a step reference to the file it means.** Two cases: a **direct `File` reference** → use its `@id` (not its `name`, which is what currently breaks inputs); a **`#task/<hash>/<leaf>` `CreativeWork`** → follow the matching `publish` action to the published `File`. Build the `publish` bridge as an alias table first, then resolve | **The core fix** — without it the graph is empty (§14.3). Verified the bridge covers all 42 outputs. Replaces the naive `name` fallback in `parser._param_path` |
 | 4 | **Consume `publish` actions as aliases, do not upload them as steps** | Falls out of step 3. Removes 42 of 59 spurious `EXPERIMENTAL_STEP`s. **No longer gated** — §14.3 settled what they are |
-| 5 | **Resolve an `@id` to an archive path** — handle `file://` and fall back to locating the declared `name` within the crate | fixes defects 1 and 2 together (the code is minted from the same resolved id). **No longer gated** — §14.3 proved these paths are systematic, not a CI artifact |
+| 5 | **Resolve an `@id` to an archive path** — handle `file://` (and possibly `https://` repo URLs) and fall back to locating the declared `name` within the crate | fixes defects 1 and 2 together (the code is minted from the same resolved id). **No longer gated, and cannot be delegated upstream**: §14.3 proved the paths are systematic, and there is no Nextflow/`nf-prov` option to make them relative — the behaviour is hardcoded in Nextflow core's `PathNormalizer` |
 | 6 | **Cap or hash over-long object codes** | defensive; mostly unreachable once (5) lands, but openBIS's limit is real and the fake backend does not model it |
 
 ### 14.5 Testing
