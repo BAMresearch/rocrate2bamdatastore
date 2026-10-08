@@ -44,8 +44,8 @@ def test_fixture_is_a_flat_crate(crate_zip: pathlib.Path) -> None:
         names = zf.namelist()
         assert "ro-crate-metadata.json" in names
         assert "Snakefile" in names
-        # solution_field_data.zip is a payload file, not a nested subcrate — it must not itself
-        # contain an ro-crate-metadata.json.
+        # A nested .zip payload must not itself be a crate — the reader handles exactly one run
+        # (§13.1), so a nested crate would be silently ignored rather than unpacked.
         for name in names:
             if name.endswith(".zip"):
                 inner = zipfile.ZipFile(io.BytesIO(zf.read(name)))

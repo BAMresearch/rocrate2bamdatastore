@@ -1,6 +1,5 @@
 """Utility modules: timestamp localization/parsing, previews, and hashing."""
 
-import datetime as dt
 import pathlib
 import typing
 
@@ -18,13 +17,6 @@ def test_localize_attaches_berlin_summer_offset() -> None:
 def test_localize_returns_none_for_unparseable() -> None:
     assert timestamps.localize_berlin(None) is None
     assert timestamps.localize_berlin("not a timestamp") is None
-
-
-def test_parse_detects_inverted_pair() -> None:
-    start = timestamps.parse_naive("2026-06-30 18:59:12.208600")
-    end = timestamps.parse_naive("2026-06-30 18:59:12.206930")
-    assert isinstance(start, dt.datetime) and isinstance(end, dt.datetime)
-    assert end < start  # the upstream inverted-timestamp bug
 
 
 def test_preview_only_for_structured_text(tmp_path: pathlib.Path) -> None:

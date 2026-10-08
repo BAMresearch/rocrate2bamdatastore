@@ -5,7 +5,7 @@ The same dummy convergence study as [`../snakemake_wf/`](../snakemake_wf/readme.
 convergence plot over all five. Identical `scripts/`, `inputs/` and published `results/` layout.
 
 It exists to test whether `rocrate2openbis` really is **workflow-tool agnostic** — the premise in
-`IMPLEMENTATION_PLAN.md` §1, which §14 (Phase 6) is currently working through. Point the uploader at
+`IMPLEMENTATION_PLAN.md` §1, which §17 (Phase 6) is currently working through. Point the uploader at
 this crate and at the Snakemake one and compare.
 
 ### requirements
@@ -83,7 +83,7 @@ scripts, same 42 published files:
 
 **The provenance graph comes out empty** — which is the entire point of the tool, so this crate is
 not usable yet. It exits 0, so an exit-code check will not catch it. Details and the planned fix are
-in `IMPLEMENTATION_PLAN.md` §14 (Phase 6); the short version:
+in `IMPLEMENTATION_PLAN.md` §17 (Phase 6); the short version:
 
 - **Inputs** (`CreateAction.object`) point at `file:///…` absolute paths — *your* machine's paths,
   which is how `nf-prov` records inputs staged from outside the work directory. They are real `File`

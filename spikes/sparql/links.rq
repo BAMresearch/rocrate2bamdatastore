@@ -1,0 +1,30 @@
+PREFIX sdo:  <http://schema.org/>
+PREFIX bs:   <https://bioschemas.org/>
+PREFIX rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+
+SELECT ?action ?role ?file WHERE {
+  ?action rdf:type sdo:CreateAction .
+  FILTER NOT EXISTS { ?action sdo:name "publish" }
+  {
+    # --- shape A: action -> FormalParameter -> workExample -> File
+    VALUES (?p ?role) { (sdo:object "in") (sdo:result "out") }
+    ?action ?p ?param . ?param rdf:type bs:FormalParameter ; sdo:workExample ?file .
+  } UNION {
+    # --- shape B: action -> FormalParameter, whose name is the crate-relative path
+    VALUES (?p ?role) { (sdo:object "in") (sdo:result "out") }
+    ?action ?p ?param . ?param rdf:type bs:FormalParameter ; sdo:name ?path .
+    FILTER NOT EXISTS { ?param sdo:workExample [] }
+    BIND(IRI(CONCAT("http://crate.local/", ?path)) AS ?file)
+  } UNION {
+    # --- shape C/D: action -> File directly
+    VALUES (?p ?role) { (sdo:object "in") (sdo:result "out") }
+    ?action ?p ?file . ?file rdf:type sdo:MediaObject .
+  } UNION {
+    # --- shape D: action -> #task placeholder, bridged by a `publish` action
+    VALUES (?p ?role) { (sdo:object "in") (sdo:result "out") }
+    ?action ?p ?placeholder .
+    FILTER NOT EXISTS { ?placeholder rdf:type sdo:MediaObject }
+    ?pub rdf:type sdo:CreateAction ; sdo:name "publish" ;
+         sdo:object ?placeholder ; sdo:result ?file .
+  }
+}

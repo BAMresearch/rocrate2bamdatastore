@@ -26,20 +26,17 @@ NFDI4IngModelValidationPlatform/
 .nextflow/
 .nextflow.log*
 
-# Output of running the example workflows (example/*/readme.md). Their *sources*
-# (Snakefile / main.nf, scripts/, inputs/, envs/) are committed; everything the chains
-# produce is not. Regenerate with each readme's steps.
-#
-# Snakemake — the wf_rocrate name comes from its readme's --report-metadata4ing-filename;
-# adjust these two lines if you pass a different one.
-example/snakemake_wf/results/
-example/snakemake_wf/wf_rocrate/
-example/snakemake_wf/wf_rocrate.zip
-#
-# Nextflow — the output directory is user-chosen (`--outdir`), so naming the generated
-# paths is unreliable. Allowlist the sources instead and ignore everything else: that
-# covers work/, ro-crate-metadata.json, and whatever --outdir was set to.
-# A new *source* file here must be added as a `!` line below.
+# Output of running the example workflows (example/*/readme.md). Their *sources* are committed;
+# everything the chains produce is not. Both reporters let the user choose the output name
+# (--report-rocrate-filename / --outdir), so naming the generated paths is unreliable — allowlist
+# the sources instead and ignore everything else. A new *source* file needs a `!` line here.
+example/snakemake_wf/*
+!example/snakemake_wf/Snakefile
+!example/snakemake_wf/readme.md
+!example/snakemake_wf/scripts/
+!example/snakemake_wf/inputs/
+!example/snakemake_wf/envs/
+
 example/nextflow_wf/*
 !example/nextflow_wf/main.nf
 !example/nextflow_wf/nextflow.config

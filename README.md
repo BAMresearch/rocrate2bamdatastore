@@ -4,7 +4,7 @@ Upload the contents of an [RO-Crate](https://www.researchobject.org/ro-crate/) �
 provenance of a computational-workflow run — into the BAM **openBIS** datastore.
 
 The crate is the one produced by the Snakemake report plugin
-[`snakemake-report-plugin-metadata4ing`](https://github.com/izus-fokus/snakemake-report-plugin-metadata4ing),
+[`snakemake-report-plugin-rocrate`](https://github.com/snakemake/snakemake-report-plugin-rocrate),
 so any Snakemake workflow that enables that reporter can be uploaded with no workflow-specific code.
 
 > **Status: prototype, read and write paths working.** Phases 0–3 are built: crates are single-run,
@@ -89,6 +89,13 @@ pytest                 # offline test suite, runs against tests/test_data/
 black . && isort .     # formatting
 ```
 
-The fixture in `tests/test_data/` is a trimmed copy of the real crate (all metadata kept, the heavy
-`mesh.msh` / `solution_field_data.zip` payloads stubbed). Rebuild it from the real 120 MB crate
-with `python tests/test_data/build_fixture.py`.
+The fixtures in `tests/test_data/` are **generated from the example workflows in this repository**
+(`example/snakemake_wf/`), so they can be re-cut whenever a reporter plugin changes:
+
+```bash
+python tests/test_data/build_fixtures.py
+```
+
+That needs the `snakemake-env` environment with the reporter plugin installed — see
+[`example/snakemake_wf/readme.md`](example/snakemake_wf/readme.md). Details and the rationale are in
+[`tests/test_data/README.md`](tests/test_data/README.md).
