@@ -24,10 +24,13 @@ NFDI4IngModelValidationPlatform/
 # Snakemake's own state/cache directory — always generated, never source.
 .snakemake/
 
-# Output of running the example workflow (example/snakemake_wf/readme.md). Its *sources*
-# (Snakefile, scripts/, inputs/, envs/) are committed; everything the chain produces is not.
-# Regenerate with the readme's steps 1-2. The wf_rocrate name comes from that readme's
-# --report-metadata4ing-filename; adjust these two lines if you pass a different one.
-example/snakemake_wf/results/
-example/snakemake_wf/wf_rocrate/
-example/snakemake_wf/wf_rocrate.zip
+# Output of running the example workflow (example/snakemake_wf/readme.md). The crate's filename
+# is user-chosen (--report-rocrate-filename), so naming the generated paths is unreliable.
+# Allowlist the sources instead and ignore everything else — that covers results/, .snakemake/
+# and whatever the crate was called. A new *source* file here needs a `!` line below.
+example/snakemake_wf/*
+!example/snakemake_wf/Snakefile
+!example/snakemake_wf/readme.md
+!example/snakemake_wf/scripts/
+!example/snakemake_wf/inputs/
+!example/snakemake_wf/envs/
