@@ -1117,8 +1117,13 @@ four processes into `modules/*.nf` silences the warning but leaves the result **
    Consequence for the design: resolving a Nextflow output is a **two-hop** traversal
    (`task.result` → `#task/X/f` → the `publish` action whose `object` is `#task/X/f` → its
    `result`), structurally unlike Snakemake's single `FormalParameter` hop. The `publish` actions
-   should be **consumed as an alias table and then not uploaded as steps** — which also removes 42
-   of the 59 spurious `EXPERIMENTAL_STEP`s.
+   should be **consumed as an alias table and then not uploaded as steps**, which would also remove
+   42 of the 59 spurious `EXPERIMENTAL_STEP`s.
+
+   > **Superseded by §17.8.** The alias *mapping* is still how a task output is resolved, but
+   > dropping the `publish` steps is withdrawn: an intermediate that is never published exists only
+   > in `work/`, so the step is mirrored in openBIS instead. The 42 steps stay — as genuine
+   > work→published edges rather than self-cycles.
 
    Still worth confirming with the producers: whether this two-hop shape is guaranteed by the
    `wrroc` profile or incidental to `nf-prov` 1.7.0.
@@ -1298,7 +1303,7 @@ Two consequences worth recording:
 |---|---|
 | `crate/dialects/base.py` | **new** — `CrateDialect` Protocol + `ActionKind` |
 | `crate/dialects/formal_parameter.py` | **new** — the Snakemake shape; tolerant of `workExample` *and* `name`, deliberately not accidentally |
-| `crate/dialects/aliased.py` | **new** — the Nextflow shape: `publish` alias table, `#task/<hash>/<leaf>` resolution |
+| `crate/dialects/aliased.py` | **new** — the Nextflow shape: `#task/<hash>/<leaf>` → `work/<h[:2]>/<h[2:]>/<leaf>` resolution, and the `publish` alias table used to pair a work copy with its published twin (§17.8 — the `publish` actions are *mirrored as steps*, not dropped) |
 | `crate/dialects/__init__.py` | **new** — registry + shape detection |
 | `crate/parser.py` | **rewritten inner loop** as the generic driver; producer logic moves out |
 | `crate/resolve.py` | **new** — shared longest-suffix `@id` → archive path |
@@ -1381,3 +1386,68 @@ it during implementation without confirming. Note the two producers' wrappers di
 Snakemake one is a *synthetic* wrapper with no declared I/O, whereas the Nextflow one genuinely
 declares the run's overall inputs and outputs, so "treat them the same" is an argument to examine
 rather than assume.
+
+### 17.8 Decision reversed — `publish` is mirrored as a step, and `work/` is payload
+
+**Decided (2026-10-08): keep every file the crate references, including task-directory
+intermediates, and represent each `publish` action as a step in openBIS.** This **reverses**
+§17.4's recommendation that `publish` actions be consumed as an alias table and dropped.
+
+The motivation is not cosmetic: a workflow is not obliged to `publishDir` everything it produces,
+and an intermediate that is never published exists **only** in `work/`. Treating `publish` as an
+alias and `work/` as scratch silently discards exactly those files.
+
+**It is implementable — the placeholders resolve to real bytes.** A task output is referenced as
+`#task/<hash>/<leaf>`, and Nextflow stores it at `work/<hash[:2]>/<hash[2:]>/<leaf>`:
+
+```
+#task/a512f2c2ae0eca3f0ca792b5c88b4486/output_mesh.yaml
+  -> work/a5/12f2c2ae0eca3f0ca792b5c88b4486/output_mesh.yaml   (77 bytes)
+```
+
+Verified **42/42** on `example/nextflow_wf`, and 42/42 again from inside the committed fixture — so
+the mapping is a plain derivation, not a lookup needing the publish table. `work/` is therefore
+**payload, not scratch**: `build_fixtures.py` includes it (fixture 37 kB → 121 kB, 256 entries) and
+excludes only genuine engine state (`.nextflow/`, logs, `__pycache__`).
+
+#### The duplication this creates, measured
+
+In this example **every task output is also published**, and the two copies are **byte-identical in
+all 42 cases** (`publishDir mode: 'copy'`). So mirroring `publish` means two ENTRYs per published
+file, and uploading both datasets would **store every published byte twice**.
+
+Worth separating what is actually in `work/` — 200 files, of which only 42 are declared task
+outputs:
+
+| In `work/` | Count | Is it new content? |
+|---|---|---|
+| declared task outputs (`#task/…`) | 42 | no — byte-identical to their published twin *in this example* |
+| staged inputs (scripts, inputs, upstream outputs re-staged per task) | ~46 | no — copies of files already uploaded |
+| engine machinery (`.command.sh`, `.exitcode`, …) | 112 | not referenced by the crate at all |
+
+So in *this* workflow, uploading `work/` adds **no new content** — every file there is machinery or
+a duplicate. The motivating case (an intermediate that exists only in `work/`) **cannot be
+demonstrated by the current example**, because every process carries `publishDir`.
+
+#### Two things to settle before implementing
+
+1. **Dataset attachment policy.** Mirroring `publish` needs both ENTRYs to exist, so the step has a
+   parent and a child — that part is unavoidable. Whether both get a **dataset** is a separate
+   choice, and the planner already computes SHA-256, so it can tell:
+   - *(a)* attach both — faithful, doubles stored bytes for every published file;
+   - *(b)* attach the dataset to the **published** ENTRY only; the work ENTRY records its sha256 and
+     a "same content as …" note in `$document`. Provenance is fully mirrored, bytes stored once,
+     and a genuinely *unpublished* intermediate still gets its own dataset because it has no twin.
+     **(b) looks right**, and costs nothing extra since the hash is already computed — but it is a
+     policy call, not a technical one.
+2. **The example should grow an unpublished intermediate.** Otherwise the feature's whole purpose is
+   untested: drop `publishDir` from one process (or make it selective) so at least one task output
+   lives only in `work/`. Without that, no fixture exercises the case and a regression would pass
+   unnoticed.
+
+**Consequence for §17.4's scope table.** "Consume `publish` actions as aliases, do not upload them
+as steps" is withdrawn. The replacement: resolve `#task/<hash>/<leaf>` to its work-directory path,
+upload it as an ENTRY, and emit the `publish` action as an `EXPERIMENTAL_STEP` whose parent is the
+work copy and whose child is the published copy. The self-cycle in §17.1 defect 3 then disappears
+on its own — the two sides become genuinely different objects — but **the cycle check is still worth
+adding**, since §17.4 lists it as a hole in a guarantee §2 advertises regardless of producer.

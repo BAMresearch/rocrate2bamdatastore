@@ -31,8 +31,11 @@ the packaging changed and re-running would be wasted work.
 
 - **Snakemake** — the reporter writes a packaged `.zip`; the script just copies it.
 - **Nextflow** — `nf-prov` writes a bare `ro-crate-metadata.json` *into the launch directory*, so
-  the script zips the crate itself, excluding engine scratch (`work/`, `.nextflow*`,
-  `__pycache__`). Verified safe: no `File` entity in the graph resolves into `work/`.
+  the script zips the crate itself. **`work/` is included**: a task output is referenced as
+  `#task/<hash>/<leaf>` and lives at `work/<hash[:2]>/<hash[2:]>/<leaf>` (42/42 resolve), and it is
+  the only copy of any intermediate the workflow does not `publishDir` — see
+  `IMPLEMENTATION_PLAN.md` §17.8. Only genuine engine state is excluded (`.nextflow*`,
+  `__pycache__`).
   It also **saves and restores `nextflow.config`**, because `nf-prov` overwrites that file in place
   with the resolved configuration and would otherwise clobber the committed source.
 

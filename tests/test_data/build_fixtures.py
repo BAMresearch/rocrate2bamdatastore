@@ -36,11 +36,14 @@ OUT_DIR = Path(__file__).resolve().parent
 
 CRATE_METADATA = "ro-crate-metadata.json"
 
-#: Directories and files a workflow engine leaves behind that are never part of the crate.
-#: Verified for Nextflow: no ``File`` entity in the graph resolves into ``work/``.
-SCRATCH_NAMES: typing.Final[frozenset[str]] = frozenset(
-    {"work", ".nextflow", ".snakemake", "__pycache__"}
-)
+#: Engine state that is never part of the crate — caches, databases and logs.
+#:
+#: ``work/`` is deliberately **not** here. Nextflow keeps every task's working directory there, and
+#: a task output is referenced from the crate as ``#task/<hash>/<leaf>``, which resolves to
+#: ``work/<hash[:2]>/<hash[2:]>/<leaf>`` — verified 42/42 on this example. Those are the only copy
+#: of any intermediate a workflow does not ``publishDir``, so dropping ``work/`` would discard
+#: exactly the files §17.8 is about keeping.
+SCRATCH_NAMES: typing.Final[frozenset[str]] = frozenset({".nextflow", ".snakemake", "__pycache__"})
 
 
 def _run(cmd: list[str], cwd: Path, hint: str) -> None:
@@ -61,9 +64,11 @@ def _is_scratch(relative: Path) -> bool:
 
 
 def _zip_crate(source_dir: Path, destination: Path) -> None:
-    """Zip a crate that the reporter wrote *in place* (metadata + payload, minus scratch).
+    """Zip a crate that the reporter wrote *in place* (metadata + payload, minus engine state).
 
-    Entries are added in sorted order so re-cutting the fixture produces a comparable archive.
+    Includes the engine's working directory — see :data:`SCRATCH_NAMES` for why that is payload
+    rather than scratch. Entries are added in sorted order so re-cutting produces a comparable
+    archive.
     """
     if not (source_dir / CRATE_METADATA).is_file():
         raise SystemExit(f"no {CRATE_METADATA} in {source_dir} — did the reporter run?")
