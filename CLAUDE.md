@@ -89,7 +89,9 @@ Consequences that everything else depends on:
 - **`pybis` is imported only inside `backend/pybis_backend.py`.** Keep it that way so the suite
   runs with no server and no credentials. Tests use `backend/fake_backend.py`.
 - Link integrity is an assertable property: `check_integrity()` raises on any dangling
-  parent/child or duplicate code. This is what structurally kills the old prototype's bug.
+  parent/child, duplicate code, or **provenance cycle** (§17.10). This is what structurally kills
+  the old prototype's bug. The cycle check tracks the DFS's *active path*, not merely nodes seen —
+  a diamond (one file consumed by two steps that feed one more) is normal here and must pass.
 
 **Two swappable seams** isolate the volatile parts:
 - **`mapping.py`** is the *only* module that names openBIS object types and properties. Today:
@@ -125,10 +127,11 @@ re-measured against the current `snakemake-report-plugin-rocrate` on 2026-10-08
   (§16.1); its `FormalParameter`s are workflow *parameter declarations* and are not referenced by
   actions.
 - **Per-step timestamps are ISO-8601 with an offset** (`2026-09-28T10:56:31.406+00:00`).
-  `util/timestamps.localize_berlin` cannot parse that yet, so `start_date`/`end_date` are currently
-  wrong — a known defect with a `strict` xfail pinning it (§14.2, fixed in Phase 6). These values
-  already carry a timezone, so they must be *converted*, not reinterpreted as Berlin local time.
-  Never compute a duration (there is deliberately no `Step.duration`).
+  `util/timestamps.to_openbis` handles this (and `Z`, and nanosecond fractions): a **naive** value is
+  *assumed* Berlin, an **aware** one is *converted* to Berlin **preserving the instant** — never
+  reinterpreted as if its wall-clock reading were local, which would be silently two hours wrong for
+  the `+00:00` the reporter emits (§17.10). Unparseable or absent → the property is **omitted**, not
+  written as `""` (§17.7). Never compute a duration (there is deliberately no `Step.duration`).
   *(The old reporter's inverted `endTime` < `startTime` bug is **fixed upstream** — 0 of 17 steps
   inverted. §12 point 5 is retained as the record of why no warning exists.)*
 - The parser source must never hardcode producer- or artifact-specific names — a test enforces it.

@@ -133,10 +133,16 @@ def _render_step(obj: spec.ObjectSpec) -> list[str]:
         lines.append(f"           parents  ← {', '.join(obj.parents)}")
     if obj.children:
         lines.append(f"           children → {', '.join(obj.children)}")
-    start = obj.properties.get("start_date", "")
-    end = obj.properties.get("end_date", "")
-    finished = obj.properties.get("finished_flag", "")
-    lines.append(f"           start_date {start}   end_date {end}   finished_flag {finished}")
+    # Only properties actually present are shown. A step whose crate declares no times gets no
+    # date property at all rather than an empty one (§17.7), and printing a bare "start_date"
+    # label would misrepresent that as a blank value sent to openBIS.
+    shown = [
+        f"{prop} {obj.properties[prop]}"
+        for prop in ("start_date", "end_date", "finished_flag")
+        if prop in obj.properties
+    ]
+    if shown:
+        lines.append("           " + "   ".join(shown))
     return lines
 
 

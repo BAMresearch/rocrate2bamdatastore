@@ -563,7 +563,7 @@ The earlier open questions are now decided:
    written to `EXPERIMENTAL_STEP.start_date` / `end_date`. **Format confirmed live (Phase 2):**
    openBIS/pybis only keep the offset for `"%Y-%m-%d %H:%M:%S %z"` (e.g. `2026-06-30 18:59:12 +0200`)
    — any other form (ISO offset with a colon, or sub-second precision) makes pybis silently drop the
-   timezone. `util/timestamps.localize_berlin` emits exactly that; microseconds are dropped (openBIS
+   timezone. `util/timestamps.to_openbis` emits exactly that; microseconds are dropped (openBIS
    `TIMESTAMP` has none) — the model keeps the verbatim string, but nothing reads it back to compare
    (see point 5).
 2. **Snakefile linking → parent of the script ENTRYs** (§6).
@@ -795,12 +795,16 @@ Both plugins run over `example/snakemake_wf`, same workflow, same data:
 Confirmed independently against the plugin's own example crate (`workflow-run.zip`): 0 missing,
 full chain, same two defects.
 
-**Verdict: it works, with two adaptations needed** — neither new, both already on the Phase 6 list:
+**Verdict: it works, with two adaptations needed** — neither new, both already on the Phase 6 list.
+One is now done:
 
-1. **Timestamps (required).** `util/timestamps.localize_berlin` parses only the old naive form, so
-   the ISO-8601 string passes through raw and openBIS would reject it. Important nuance: these
-   values **already carry a timezone** (`+00:00`), so they must be *converted* preserving their own
-   offset, **not** reinterpreted as Europe/Berlin — §12 point 1's assumption does not apply to them.
+1. **Timestamps — ✅ fixed 2026-10-08 (§17.10).** The old parser accepted only the naive form, so
+   the ISO-8601 string passed through raw and openBIS would have rejected it: **0 of 17** steps got
+   a valid `start_date`. Now **17 of 17** do. The nuance that made this a real fix and not a format
+   tweak: these values **already carry a timezone** (`+00:00`), so the instant must be *converted*
+   into Berlin, **not** reinterpreted as if the wall-clock reading were already local — §12 point
+   1's naive-means-Berlin assumption does not apply to them, and applying it anyway would have been
+   silently two hours wrong.
 2. **The run wrapper (decision needed).** `workflow run` declares the run's overall inputs and
    outputs, so unlike `benchmark` it escapes `is_synthetic = not inputs and not outputs` and
    uploads with links duplicating the real steps (86 edges vs 76). The same question arises for
@@ -835,9 +839,10 @@ The suite's primary fixture is now `snakemake_wf_rocrate.zip`, generated from
   and is not worth keeping a downloaded blob for.
 
 Switching the primary fixture surfaced the §14.2 timestamp defect *inside the suite*, which is
-where it belongs: `tests/test_planner.py::test_step_timestamps_reach_openbis_format` is an
-`xfail(strict=True)` referencing §14.2, so it **fails loudly the moment Phase 6 fixes the parsing**
-rather than quietly passing. The Berlin-localisation contract itself is unaffected — it is covered
+where it belongs: `tests/test_planner.py::test_step_timestamps_reach_openbis_format` was an
+`xfail(strict=True)` referencing §14.2. **It is now fixed (§17.10), and the strict xfail earned its
+keep** — it turned into an unexpected *pass* the moment the parser was widened, which is what
+prompted flipping it to an ordinary assertion instead of leaving a stale marker behind. The Berlin-localisation contract itself is unaffected — it is covered
 at unit level in `tests/test_util.py`, so dropping the old crate lost an integration path, not a
 guarantee.
 
@@ -1235,11 +1240,15 @@ today.
 **(b) Most of the work is generic, not Nextflow-specific.** Three fixes must live in *shared* code,
 or tool #3 pays for them again:
 
-| Shared fix | Why it is not dialect-specific |
-|---|---|
-| **Longest path-suffix `@id` → archive path** (§17.3) | a crate-relative id is just the degenerate case (exact match). Verified 54/54 |
-| **Widened timestamp *input* parsing** | ISO-8601 is the likely shape for any future tool; also closes §12 point 1's input side |
-| **Cycle check in `check_integrity()`** | §2 advertises link integrity as *assertable*; cycles are a hole in it regardless of producer |
+| Shared fix | Why it is not dialect-specific | Status |
+|---|---|---|
+| **Longest path-suffix `@id` → archive path** (§17.3) | a crate-relative id is just the degenerate case (exact match). Verified 54/54 | open — needs the dialect seam |
+| **Widened timestamp *input* parsing** | ISO-8601 is the likely shape for any future tool; also closes §12 point 1's input side | ✅ done (§17.10) |
+| **Cycle check in `check_integrity()`** | §2 advertises link integrity as *assertable*; cycles are a hole in it regardless of producer | ✅ done (§17.10) |
+
+The two ✅ rows were done **first and on their own** (§17.10), before any dialect work: both are
+improvements to shared code that stand without Nextflow, so landing them separately keeps the
+dialect commit about dialects.
 
 The "upload only files in `hasPart` ∪ involved in a real `CreateAction`" rule is likewise generic.
 
@@ -1361,12 +1370,14 @@ producer only.
 **not mandatory** on `EXPERIMENTAL_STEP`, so leave them **empty** — do not fabricate, inherit or
 interpolate a value.
 
-*Implementation note, needs live confirmation:* "empty" should mean **omit the property** rather
-than send `""`. `mapping.step_properties` currently writes
-`timestamps.localize_berlin(t) or (t or "")`, i.e. an empty string, and openBIS is likely to reject
-`""` for a `TIMESTAMP` field — the same class of problem as the BOOLEAN properties in §5a, and
-equally invisible to the offline fake backend. Omitting the key is the safer reading of "leave them
-empty"; confirm on `playground` before trusting it.
+*Implemented 2026-10-08 (§17.10), still needs live confirmation:* "empty" now means **omit the
+property**, not send `""`. The old `mapping.step_properties` wrote
+`timestamps.localize_berlin(t) or (t or "")` — an empty string when unparseable, or worse the raw
+unparsed string — and openBIS is likely to reject either for a `TIMESTAMP` field (the same class of
+problem as the BOOLEAN properties in §5a, and equally invisible to the offline fake backend). It now
+writes the property only when the value parses. Absent is the only honest representation of
+"unknown", but **the claim that openBIS rejects `""` is still unverified** — it is an inference from
+§5a, not an observation, so confirm on `playground` when Phase 6 uploads a Nextflow crate for real.
 
 **Open — what to do with Nextflow's top-level run action.** `"Nextflow workflow run <uuid>"` has
 both `object` (the params and workflow-external inputs) and `result` (the published outputs), so
@@ -1500,3 +1511,55 @@ Two details to settle alongside it:
 
 > **Reminder requested.** The owner asked to be reminded of this when Phase 6 reaches dataset
 > attachment. It is also recorded in the session memory so it survives across sessions.
+
+### 17.10 Done — the two shared fixes (2026-10-08)
+
+Landed before any dialect work, because neither needs Nextflow to be worth having: both are
+corrections to shared code that the Snakemake path benefits from today. 86 tests pass, 0 xfail.
+
+**1. Cycle check in `UploadPlan.check_integrity()`** (`plan/spec.py`). §2 advertises link integrity
+as an *assertable property*, and cycles were the remaining hole in it. Two private helpers:
+
+- `_edges()` folds both link directions into one parent→child adjacency. Links are authored on one
+  side only (§7), so an object's `parents` are edges *into* it and its `children` edges *out of* it.
+- `_find_cycle()` is an **iterative** DFS with three-state colouring (unvisited/active/done) that
+  returns the offending path, so the error names the loop. Iterative deliberately: a plan can hold
+  thousands of objects and a deep provenance chain would risk the recursion limit.
+
+The distinction that matters is *active path* vs. merely *seen*. A diamond (`A→B`, `A→C`, `B→D`,
+`C→D`) visits `D` twice and is **not** a cycle; a test pins that, because the naive "have I seen
+this node" version would reject every legitimate fan-in — and fan-in is the normal shape here (one
+file consumed by several steps). Six tests in `tests/test_integrity.py`: self-loop, the §17.1
+defect-3 shape (an object listed as both parent *and* child of one step), a 3-node cycle, a cycle
+spanning both link directions, the diamond negative case, and that the message names the loop.
+
+**2. Widened timestamp input parsing** (`util/timestamps.py`, `mapping.py`). `parse_naive` /
+`localize_berlin` became `parse` / `to_openbis`, built on `datetime.fromisoformat`, which on the
+supported Python covers every shape measured: `T` or space separator, `Z` or `±HH:MM`, and
+fractional seconds of any length (the Nextflow reporter emits nine digits). The semantic rule:
+
+- **naive** → *assumed* Berlin (unchanged, §12 point 1),
+- **aware** → *converted* to Berlin, **preserving the instant**.
+
+Reinterpreting an aware value's wall-clock reading as local would shift it by the offset — two hours
+wrong for the `+00:00` the Snakemake reporter emits, and wrong *silently*, since the result is a
+perfectly well-formed timestamp. `test_aware_timestamp_is_converted_not_reinterpreted` pins the
+instant (`2026-09-28T10:56:31.406+00:00` → `2026-09-28 12:56:31 +0200`) and a companion pins the
+winter case, so a `CET`/`CEST` mix-up cannot pass.
+
+Unparseable or absent now yields `None`, and `mapping.step_properties` **omits** the property rather
+than writing `""` (§17.7).
+
+**Measured before/after**, on both committed fixtures:
+
+| Fixture | steps | valid `start_date` | omitted | blank `""` |
+|---|---|---|---|---|
+| `snakemake_wf_rocrate.zip` | 17 | **17** (was 0) | 0 | 0 |
+| `nextflow_wf_rocrate.zip` | 59 | 1 | 58 | **0** (was 58) |
+
+Snakemake going 0→17 is the §14.2 defect closed. Nextflow's 58 timestamp-less steps now omit the
+property instead of blanking it; its single valid one is the top-level run action, which is exactly
+the object §17.7 is still undecided about.
+
+The `strict` xfail `test_planner.py::test_step_timestamps_reach_openbis_format` turned into an
+unexpected pass — the marker working as intended — and was flipped to an ordinary assertion.

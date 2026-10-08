@@ -105,11 +105,11 @@ class UploadPlan:
         return dict(collections.Counter(w.kind for w in self.warnings))
 
     def check_integrity(self) -> None:
-        """Raise :class:`PlanError` on any duplicate object code or dangling parent/child link.
+        """Raise :class:`PlanError` on a duplicate code, a dangling link, or a provenance cycle.
 
         Raises:
-            PlanError: If any code appears twice, or any parent/child references a code that no
-                object in the plan defines.
+            PlanError: If any code appears twice; any parent/child references a code no object in
+                the plan defines; or the parent/child edges contain a cycle.
         """
         codes = [obj.code for obj in self.all_objects()]
         duplicates = sorted(code for code, count in collections.Counter(codes).items() if count > 1)
@@ -124,3 +124,63 @@ class UploadPlan:
                     dangling.append(f"{obj.code} → {ref}")
         if dangling:
             raise PlanError(f"dangling links: {', '.join(sorted(dangling))}")
+
+        cycle = self._find_cycle()
+        if cycle is not None:
+            raise PlanError(f"provenance cycle: {' → '.join(cycle)}")
+
+    def _edges(self) -> dict[str, set[str]]:
+        """The parent → child adjacency the plan's links describe.
+
+        Links are authored on one side only (§7), so both directions are read to build the graph:
+        an object's ``parents`` are edges *into* it, its ``children`` edges *out of* it.
+        """
+        edges: dict[str, set[str]] = {code: set() for code in (o.code for o in self.all_objects())}
+        for obj in self.all_objects():
+            for parent in obj.parents:
+                edges.setdefault(parent, set()).add(obj.code)
+            for child in obj.children:
+                edges[obj.code].add(child)
+        return edges
+
+    def _find_cycle(self) -> list[str] | None:
+        """Return one cycle in the parent/child graph as a node path, or ``None`` if acyclic.
+
+        Provenance is a DAG by definition — a file cannot be upstream of a step that produced it.
+        A cycle means the links are wrong, and it is worth catching here for the same reason
+        duplicate codes and dangling links are (§2): the plan is checked before anything is
+        written, so a nonsensical graph cannot reach openBIS.
+
+        Catches a self-loop (``A → A``) and the case that motivated this — an object listed as both
+        parent *and* child of the same step, which is a two-node cycle (§17.1 defect 3).
+        """
+        edges = self._edges()
+        UNVISITED, ACTIVE, DONE = 0, 1, 2
+        state = dict.fromkeys(edges, UNVISITED)
+
+        # Iterative DFS: a plan can hold thousands of objects, and recursion would risk the
+        # interpreter's stack limit on a deep provenance chain.
+        for root in edges:
+            if state[root] != UNVISITED:
+                continue
+            path: list[str] = []
+            stack: list[tuple[str, typing.Iterator[str]]] = [(root, iter(sorted(edges[root])))]
+            state[root] = ACTIVE
+            path.append(root)
+            while stack:
+                node, successors = stack[-1]
+                advanced = False
+                for nxt in successors:
+                    if state[nxt] == ACTIVE:  # back-edge into the current path → cycle
+                        return path[path.index(nxt) :] + [nxt]
+                    if state[nxt] == UNVISITED:
+                        state[nxt] = ACTIVE
+                        path.append(nxt)
+                        stack.append((nxt, iter(sorted(edges[nxt]))))
+                        advanced = True
+                        break
+                if not advanced:
+                    state[node] = DONE
+                    path.pop()
+                    stack.pop()
+        return None
