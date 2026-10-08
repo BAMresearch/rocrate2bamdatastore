@@ -840,3 +840,105 @@ one at all**, so neither the tool name nor `conformsTo` can be trusted as a disc
 should cover both, and the timestamp and run-wrapper fixes are shared rather than per-producer.
 
 **That branch should land first** — this plugin needs its shared fixes, not a parallel set.
+
+---
+
+## 15. Evaluated: SPARQL-based parsing (2026-10-08)
+
+Proposed by the supervisor: parse via a **SPARQL query** rather than hand-written `@graph`
+traversal, so crates from different producers are read the same way. Evaluated empirically against
+**all five shapes** now in hand.
+
+**Verdict: it works, and it is the right direction for the reference-resolution problem — but it
+replaces only part of §14.5's dialect seam, and it is not free.** §3's "deliberately not using
+rdflib" needs revisiting, not just overruling.
+
+### 15.1 The evidence
+
+One query (`SELECT ?action ?role ?file`, four `UNION` branches — `workExample`, name-join,
+direct-`File`, and the Nextflow `publish` bridge) was run over every available crate:
+
+| Shape | Crate | actions linked | edges |
+|---|---|---|---|
+| A — metadata4ing v1.2.6 (`workExample`) | `fenics_rocrate.zip` | 2 | 8 |
+| B — metadata4ing 2.0.4 (`name` only) | `example/snakemake_wf` | 16 | 72 |
+| C — rocrate 0.1.0 (direct `File`) | `snakemake_rocrate_plugin.zip` | 17 | 82 |
+| C — same, upstream's own example | `…_upstream.zip` | 4 | 15 |
+| D — Nextflow `nf-prov` (+`publish`) | `example/nextflow_wf` | 17 | 139 |
+
+**Cross-checked against the current parser, and the results are identical** where both produce
+output: 17/17, 16/16 and 2/2 actions with byte-identical input/output sets. The Nextflow row
+reproduces the hand-written §14.3 prototype **exactly** (17 steps, 139 edges). So SPARQL is not
+merely plausible here — it is *verified equivalent* on the shapes we have, including the one the
+current parser cannot do.
+
+### 15.2 What it costs
+
+- **A new dependency, `rdflib`** — reversing a §3 decision. It is already present in
+  `snakemake-env` (pulled in by the reporter plugin's own `rocrate` dependency), so it is not exotic
+  in this ecosystem.
+- **The `@context` must be vendored into the repo — non-negotiable.** The crates reference it by
+  remote URL, rdflib fetches it on **every** parse (~2 s, no caching), and with the network blocked
+  parsing **fails outright**. That breaks `CLAUDE.md`'s "fully offline suite" rule and would make
+  the uploader need internet just to *read* a self-contained archive. Vendoring the two context
+  files (164 kB + 1.2 kB) fixes it: verified offline parse, and cost drops to **0.04 s parse +
+  0.07 s query** for the largest crate (vs 0.008 s for the current parser — ~10× slower, absolutely
+  irrelevant).
+- **Two sharp edges found the hard way**, both silent:
+  - the base IRI **must** use a plain `http(s)` scheme. `base="arcp://crate/"` — the natural choice
+    for crate-internal IRIs — yields **19 triples instead of 649**, with no error.
+  - relative `@id`s otherwise resolve against the **current working directory**, so the RDF subject
+    IRIs depend on where the tool was invoked. A fixed base must be pinned explicitly.
+- **It is several queries, not one.** A link query returns nothing for the synthetic `benchmark`
+  step (it has no links by definition), yet that step is still uploaded as an object. So: one query
+  for actions-and-their-metadata, one for links, one for files — which is arguably clearer than one
+  query doing everything.
+
+### 15.3 What SPARQL does *not* solve
+
+This is the part that matters for §14.5's design. SPARQL subsumes the dialect's
+`resolve_reference` — cleanly, and better than four hand-written branches. It does **not** touch:
+
+| Still needed | Why SPARQL cannot help |
+|---|---|
+| `file://` → archive path (§14.3) | a filesystem question, not a graph one. The absolute-path problem is unchanged |
+| **which actions are plumbing** | my query needed `FILTER NOT EXISTS { ?action sdo:name "publish" }` — a *name-based, tool-specific* heuristic, exactly what the dialect seam existed to contain |
+| timestamp format conversion | lexical, outside the query |
+| the run-wrapper decision (§14.2) | a policy choice |
+
+On plumbing detection there is better news: `publish` actions **are** structurally identifiable —
+1→1 with an identical file name on both sides, matching **42/42** with **0 false positives** among
+the 17 real actions. So the name heuristic can be replaced by a structural rule, keeping the query
+tool-agnostic. That is inference from one crate and should be confirmed against another `nf-prov`
+crate before being relied on.
+
+### 15.4 Consequent change to the §14.5 plan
+
+The dialect seam does not disappear — it **shrinks and changes shape**:
+
+| §14.5 proposed | With SPARQL |
+|---|---|
+| `resolve_reference()` per dialect | **one shared SPARQL query** with `UNION` branches; no per-producer code |
+| `prepare()` building alias tables | folded into the query (the `publish` bridge is a `UNION` branch) |
+| `matches()` shape detection | **largely unnecessary** — a query matching all shapes needs no discriminator. Keep only if a producer needs genuinely different *semantics*, not merely a different *structure* |
+| `classify()` COMPUTATION/PLUMBING/RUN_WRAPPER | **still needed**, as a structural predicate (see §15.3) |
+
+Net effect: fewer moving parts than §14.5, and a third workflow tool whose shape is already covered
+by a `UNION` branch needs **no code at all** — the original goal. The remaining producer-specific
+logic is one `classify()` predicate plus the shared path-resolution and timestamp fixes.
+
+**Not yet decided:** whether to adopt this. It is a real architectural change (new dependency,
+vendored context, `crate/parser.py` rewritten around queries) landing on top of two unmerged
+branches. Recommended sequencing: land `nextflow-crate-compat` first (its shared fixes are needed
+either way and are independent of how parsing is expressed), then do this as its own phase with the
+§15.1 equivalence checks as the regression net — they already pin the expected output for all five
+shapes.
+
+### 15.5 Note — the example workflows are test data
+
+`example/snakemake_wf/` and `example/nextflow_wf/` are not only documentation; their crates are
+used as fixtures under `tests/test_data/` (§14.4). That is deliberate and worth preserving: the
+fixtures are then **regenerable from sources in this repository** whenever a plugin changes, which
+is exactly how the §14 plugin move was diagnosed in an afternoon. Keep the example workflows runnable
+and keep the derived fixtures regenerable — see `tests/test_data/README.md` for which is which and
+how to re-cut them.
