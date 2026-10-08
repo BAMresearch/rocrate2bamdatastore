@@ -4,7 +4,7 @@ Upload the contents of an [RO-Crate](https://www.researchobject.org/ro-crate/) �
 provenance of a computational-workflow run — into the BAM **openBIS** datastore.
 
 The crate is the one produced by the Snakemake report plugin
-[`snakemake-report-plugin-metadata4ing`](https://github.com/izus-fokus/snakemake-report-plugin-metadata4ing),
+[`snakemake-report-plugin-rocrate`](https://github.com/snakemake/snakemake-report-plugin-rocrate),
 so any Snakemake workflow that enables that reporter can be uploaded with no workflow-specific code.
 
 > **Status: prototype, read and write paths working.** Phases 0–3 are built: crates are single-run,

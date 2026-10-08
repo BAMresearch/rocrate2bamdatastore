@@ -5,6 +5,14 @@ have to re-derive them. Everything here was verified against the real artifact
 `fenics-aggregate-rocrate/fenics_rocrate.zip` (2026-07-14); each claim says where it came from so
 it can be re-checked.
 
+> ⚠️ **Historical document — read `IMPLEMENTATION_PLAN.md` §16 first.** These findings come from
+> `snakemake-report-plugin-metadata4ing`, which has since been **superseded** by
+> `snakemake-report-plugin-rocrate` and is now **out of scope**. Most of §§1–3 and §5–§7 still
+> hold (the motivation, the openBIS target, the earlier uploader's bug), but §4's crate-specific
+> findings were re-measured against the current reporter in §16.2 — notably the **inverted
+> per-step timestamps (§4.2) are fixed upstream**, while **backwards job ids (§4.4) still hold**.
+> Nothing here describes the crate the tool reads today; §14.1 does.
+
 The companion document [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) turns these findings
 into a design.
 

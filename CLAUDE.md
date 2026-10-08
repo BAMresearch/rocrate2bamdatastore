@@ -41,8 +41,9 @@ All three phases reviewed by the Sonnet lead reviewer; committed on branch
 Full offline `pytest` suite (78 tests), still no `pybis` import.
 
 **Next: Phase 4** — adopt the final openBIS datamodel once it is decided (a one-file change in
-`mapping.py`), and file the upstream bug reports (inverted per-step timestamps; ask the plugin for
-checksums + the resolved shell command).
+`mapping.py`), and file the remaining upstream asks (checksums + the resolved shell command — the
+inverted-timestamp report is no longer needed, the new reporter fixed it; IMPLEMENTATION_PLAN.md
+§16.2).
 
 **`IMPLEMENTATION_PLAN.md` is the authoritative design and `HANDOVER.md` records the findings behind
 it — read both before writing pipeline code.** The plan's §13.5 phasing table (which supersedes the
@@ -107,21 +108,30 @@ crate). Idempotency rides on deterministic codes + get-or-create, so re-running 
 
 ## Non-obvious facts about the input crate (do not relearn the hard way)
 
-These are verified in `HANDOVER.md §4` and drive the design:
-- **No shell command, no checksums, no author** anywhere in the crate. SHA-256 is computed by us
-  (it is the dedup key). The shell command is deliberately not stored (the Snakefile is uploaded).
-- **Per-step start/end times are inverted** (`endTime` precedes `startTime` by ~1–2 ms) — an
-  upstream bug, still worth reporting to the plugin. Store them verbatim; never compute a duration
-  (there is deliberately no `Step.duration`). **The tool itself no longer warns about it** — the
-  inversion is always smaller than openBIS's whole-second TIMESTAMP resolution (confirmed across
-  all 24 real steps in the full aggregate source, 2026-09-28), so it never renders as
-  `end_date < start_date` in openBIS, only as equal; `start_date`/`end_date` are written exactly as
-  reported (IMPLEMENTATION_PLAN.md §12 point 5).
-- **Snakemake job IDs run backwards.** Order steps by data dependency (input∩output), never by job
-  id or by the timestamps.
-- The parser source must never hardcode `"Fenics"` or crate-specific names (a test enforces this —
-  a holdover from when nested-crate detection lived here; Phase 3 dropped that detection entirely,
-  see §13). Timestamps are written as **Europe/Berlin** local time.
+Originally established in `HANDOVER.md §4` against the **superseded** `metadata4ing` reporter;
+re-measured against the current `snakemake-report-plugin-rocrate` on 2026-10-08
+(IMPLEMENTATION_PLAN.md §16.2). Only crates from the current reporter are in scope (§16).
+
+- **No shell command, no checksums, no author** anywhere in the crate. SHA-256 is computed by us.
+  The shell command is deliberately not stored (the Snakefile is uploaded instead).
+- **Snakemake job IDs run backwards** — still true: `GenerateMesh_4` → `RunSimulation_3` →
+  `PostProcessing_2` → `Convergence_plot_1`. Order steps by data dependency (input∩output), never
+  by job id. This is why `_order_steps` exists.
+- **A rule can run many times in one report.** A config sweep invokes the same rule once per
+  config, so the *stripped* rule name is not unique — codes use the `CreateAction` `@id` and the
+  readable per-invocation name lives in `$name` (§13.6).
+- **Steps reference `File` entities directly**, and a `File`'s `@id` *is* its crate-relative path,
+  so a reference needs no resolution. The `FormalParameter` indirection of the old reporter is gone
+  (§16.1); its `FormalParameter`s are workflow *parameter declarations* and are not referenced by
+  actions.
+- **Per-step timestamps are ISO-8601 with an offset** (`2026-09-28T10:56:31.406+00:00`).
+  `util/timestamps.localize_berlin` cannot parse that yet, so `start_date`/`end_date` are currently
+  wrong — a known defect with a `strict` xfail pinning it (§14.2, fixed in Phase 6). These values
+  already carry a timezone, so they must be *converted*, not reinterpreted as Berlin local time.
+  Never compute a duration (there is deliberately no `Step.duration`).
+  *(The old reporter's inverted `endTime` < `startTime` bug is **fixed upstream** — 0 of 17 steps
+  inverted. §12 point 5 is retained as the record of why no warning exists.)*
+- The parser source must never hardcode producer- or artifact-specific names — a test enforces it.
 - `ro-crate-metadata.json` / `provenance.*` are read for parsing but **never uploaded**.
 
 ## Conventions

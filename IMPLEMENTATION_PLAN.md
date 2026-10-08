@@ -530,7 +530,7 @@ deferred until the prototype works on the fixture (§11).
 | **0** | packaging: `pyproject.toml` (with black/isort/pytest config), `src/` layout, entry point, `--help`, the user-facing `README.md`, and the trimmed `tests/test_data/` fixture | no |
 | **1** | **the read side**: reader, parser, hashing, preview, mapping (`ENTRY` + `EXPERIMENTAL_STEP`), planner, `--dry-run` (+`--json`), full offline test suite | **no** |
 | **2** | **the write side**: pybis backend, executor, get-or-create, dataset attach, preflight, resume. First live upload to `playground` under a throwaway project | yes |
-| **3** | **finalise the datamodel** once the real object types are decided — adopt them in the single `mapping.py`; file the upstream bug reports (inverted per-step timestamps; ask the plugin to add checksums and the resolved shell command to the crate) | — |
+| **3** | **finalise the datamodel** once the real object types are decided — adopt them in the single `mapping.py`; file the upstream bug reports (inverted per-step timestamps — *since fixed upstream, §16.2*; ask the plugin to add checksums and the resolved shell command to the crate) | — |
 | **4** | *optional*: `provenance.jsonld` via rdflib → units, and as a cross-check on the step ordering; aggregate config/metric `PropertyValue`s → parameter objects | — |
 
 **Phase 1 carries most of the difficulty and needs no openBIS access at all.** It is reviewable
@@ -826,11 +826,9 @@ The suite's primary fixture is now `snakemake_wf_rocrate.zip`, generated from
 `example/snakemake_wf/`. Two fixtures were dropped:
 
 - **`fenics_rocrate.zip`** — the old `build_fixture.py` cut it from a 120 MB crate that exists only
-  on the original machine, so nobody else could regenerate it. **Cost, recorded honestly:** it was
-  the only coverage of the oldest reference shape (`FormalParameter` → `workExample`, §14.1), which
-  is now untested. Crates in that form exist in the wild; §15.1's query handles it, and re-adding a
-  fixture would mean committing a crate we cannot regenerate. Reproducibility was chosen over
-  breadth. Recoverable from git history.
+  on the original machine, so nobody else could regenerate it. It was the only coverage of the
+  oldest reference shape (`FormalParameter` → `workExample`, §14.1); **§16 makes that a non-issue**
+  by putting the superseded reporter out of scope entirely. Recoverable from git history.
 - **`snakemake_rocrate_plugin_upstream.zip`** — the plugin repository's own example, downloaded.
   It served its purpose once (§14.2 confirmed the same two defects independently of our workflow)
   and is not worth keeping a downloaded blob for.
@@ -955,3 +953,56 @@ fixtures are then **regenerable from sources in this repository** whenever a plu
 is exactly how the §14 plugin move was diagnosed in an afternoon. Keep the example workflows runnable
 and keep the derived fixtures regenerable — see `tests/test_data/README.md` for which is which and
 how to re-cut them.
+
+---
+
+## 16. Scope decision: only `snakemake-report-plugin-rocrate` (2026-10-08)
+
+**Decided: the tool targets the current reporter only.** Crates from the superseded
+`snakemake-report-plugin-metadata4ing` (either version) are **out of scope** and will not be
+supported. Wider adoption waits until the reporter ships with Snakemake itself; until then there is
+no reason to carry compatibility code for shapes nobody will produce again.
+
+### 16.1 What this removes
+
+- **`crate/parser.py`'s `FormalParameter` indirection.** Measured on the current crate: **all 82
+  `object`/`result` references point at `File` entities directly**, and *no* `FormalParameter` is
+  referenced by any action. The `workExample` → `name` resolution existed solely for the old shapes,
+  so `_param_path` is gone; the reference `@id` *is* the crate-relative path and is used as-is.
+  This also removes the fragility flagged in §14.1 — resolution no longer leans on `name`
+  coincidentally equalling the path, which would have broken silently.
+- **The inverted-timestamp test** (`test_parse_detects_inverted_pair`). See §16.2 — the bug it
+  pinned no longer exists.
+- **The `fenics_rocrate.zip` coverage concern** recorded in §14.4. Losing the only `workExample`
+  fixture was listed there as a cost; under this decision it is **not a cost at all**, and the
+  note is withdrawn.
+
+### 16.2 Two upstream findings, measured on the new crate
+
+| HANDOVER finding | Still true? |
+|---|---|
+| §4.2 per-step `endTime` precedes `startTime` by ~1–2 ms | **No — fixed.** 0 of 17 steps inverted |
+| §4.4 snakemake job ids run *backwards* vs execution order | **Yes.** `GenerateMesh_4` → `RunSimulation_3` → `PostProcessing_2` → `Convergence_plot_1` |
+
+Consequences:
+
+- **One Phase 4 item is already done for us.** §13.5 lists "file the upstream bug reports (inverted
+  per-step timestamps…)" — that half is moot; the new reporter emits correct intervals. The
+  remaining asks (checksums, the resolved shell command) stand.
+- **§12 point 5 is now historical.** The decision not to warn about inverted durations was correct
+  and is retained as a record of *why* no such warning exists, but the condition that motivated it
+  is gone.
+- **Dependency-based step ordering stays load-bearing**, since job ids still count down. §4's rule
+  is unaffected and remains the only safe ordering.
+
+### 16.3 What is deliberately *not* removed
+
+- **`is_synthetic` / wrapper ordering.** The current reporter emits no step with neither inputs nor
+  outputs, so this is inert — but the rule is *structural*, not producer-specific, and §14.2 leaves
+  the run-wrapper policy open. Deleting it would pre-empt that decision.
+- **`util/timestamps` naive parsing.** Still the live path (the new reporter's ISO-8601 is what
+  Phase 6 must add, not replace), and its unit test pins current behaviour.
+- **§§1–13 as written.** They record *why* the design is shaped as it is, including decisions driven
+  by the old plugin. Superseded sections are marked, not deleted — the reasoning is the valuable
+  part, and §14.1's three-shape table is precisely the evidence that producer detection must be
+  structural rather than version-based.

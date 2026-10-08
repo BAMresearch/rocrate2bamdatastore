@@ -25,20 +25,13 @@ After regenerating, expect the counts asserted in `tests/test_planner.py` (54 ob
 17 steps, 37 datasets) to need updating if the workflow or plugin changed what it emits — that is
 the fixture doing its job.
 
-## What was removed, and what coverage went with it
+## What was removed
 
-Two fixtures were dropped when this became example-derived (recoverable from git history if needed):
+Two fixtures were dropped when this became example-derived (recoverable from git history):
 
 - **`fenics_rocrate.zip`** — cut by the old `build_fixture.py` from a 120 MB crate that exists only
-  on the original machine, so nobody else could regenerate it. It was the **only** coverage of the
-  oldest reference shape (`FormalParameter` → `workExample`, plugin v1.2.6 — §14.1). Crates in that
-  form do still exist in the wild, so that shape is now untested; §15.1 records the SPARQL query
-  that handles it, and re-adding a fixture for it would mean committing a crate we cannot
-  regenerate. Deliberate trade: reproducibility over breadth.
+  on the original machine, so nobody else could regenerate it. It covered the superseded reporter's
+  oldest reference shape, which `IMPLEMENTATION_PLAN.md` §16 puts **out of scope**.
 - **`snakemake_rocrate_plugin_upstream.zip`** — the plugin repository's own example, downloaded. It
   checked that our example workflow is not unrepresentative, which was useful once (§14.2 confirmed
   the same two defects on it) but is not worth keeping a downloaded blob for.
-
-The Berlin-timestamp contract that `fenics_rocrate.zip` used to exercise at crate level is still
-covered at unit level by `tests/test_util.py` (`test_localize_attaches_berlin_summer_offset`,
-`test_parse_detects_inverted_pair`), so dropping it loses no guarantee — only an integration path.
