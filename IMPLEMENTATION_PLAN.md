@@ -1451,3 +1451,52 @@ upload it as an ENTRY, and emit the `publish` action as an `EXPERIMENTAL_STEP` w
 work copy and whose child is the published copy. The self-cycle in §17.1 defect 3 then disappears
 on its own — the two sides become genuinely different objects — but **the cycle check is still worth
 adding**, since §17.4 lists it as a hole in a guarantee §2 advertises regardless of producer.
+
+### 17.9 Open — store the bytes once, reference them from both objects
+
+**Wanted (requested 2026-10-08): avoid uploading the same bytes twice.** §17.8 mirrors each
+`publish` action as a step between a work-dir ENTRY and a published ENTRY, and in the common case
+those two are the same file. Nextflow itself does not duplicate them — `publishDir`'s **default
+mode is `symlink`** (our `example/nextflow_wf/main.nf` opts into `mode: 'copy'`, which is why the
+copies are separate inodes there). The aim is the openBIS analogue of that link.
+
+#### What pybis structurally allows
+
+Read off the installed `pybis` (3 kinds, and the relation cardinalities) — **not yet verified
+against a live instance**, see the caveat below:
+
+| Mechanism | Shape | Upload count |
+|---|---|---|
+| **(a) one dataset, link the objects** | bytes attached to the **published** ENTRY only; the work ENTRY is an object with no dataset, joined by the `publish` step's parent/child edge | **1** |
+| **(b) `CONTAINER` datasets** | upload once as `PHYSICAL`; give each ENTRY a `CONTAINER` dataset that lists that physical dataset as a *component*. `DataSet.containers` is **plural and multi-valued**, so one physical dataset may sit in several containers | **1** |
+| **(c) `LINK` dataset** | the work ENTRY gets a `LINK` dataset pointing at external content | **1**, but needs a `linked_dataset_fileservice_url` the instance probably does not run |
+| **(d) two `PHYSICAL` datasets** | today's behaviour if both ENTRYs simply get datasets | **2** — what we are trying to avoid |
+
+A dataset's `sample` is **singular**, so the one thing that is *not* possible is attaching a single
+dataset directly to two objects. (b) is the closest analogue of a filesystem link: the bytes exist
+once and two objects reference them.
+
+#### Caveat — this must be checked live before being designed around
+
+Every one of the above is read from the client library, not from a running instance. §5a is the
+standing warning here: the offline fake backend could not model upper-cased codes, project-level
+sample identifiers, `$name` as the step title, BOOLEAN properties rejecting `"false"`, or the
+TIMESTAMP format — all of which only surfaced on the first real upload. Dataset-container
+semantics are exactly the kind of thing that will behave differently than the API surface suggests.
+
+**Recommended sequencing.** Implement **(a)** first — it needs no openBIS feature beyond what
+Phase 2 already exercises, stores the bytes once, and keeps the provenance complete. Then try
+**(b)** against `playground` as a separate, reversible step; if containers behave, the work ENTRY
+gains a browsable dataset without a second upload. Do not block Phase 6 on (b).
+
+Two details to settle alongside it:
+
+- **When are two files "the same"?** The planner already computes SHA-256 for every file, so the
+  published/work pair can be compared by content rather than assumed identical from the `publish`
+  action alone. That matters because `publishDir mode: 'copy'` guarantees identical bytes but a
+  workflow could in principle publish something transformed.
+- **Which ENTRY owns the bytes?** The *published* one is the better default: it is the path a user
+  recognises, and it survives if the work directory is cleaned.
+
+> **Reminder requested.** The owner asked to be reminded of this when Phase 6 reaches dataset
+> attachment. It is also recorded in the session memory so it survives across sessions.
