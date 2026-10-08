@@ -1021,9 +1021,11 @@ everything here is actionable now and touches only `crate/` + `plan/`.
 
 ### 17.1 What was measured (2026-09-29)
 
-A Nextflow crate for the same Fenics example was trimmed into
-`tests/test_data/fenics_nextflow_rocrate.zip` (`build_nextflow_fixture.py`, 130 kB → 36 kB,
-`ro-crate-metadata.json` byte-identical) and run through `--dry-run`.
+A Nextflow crate for the same Fenics example — obtained externally, trimmed 130 kB → 36 kB with
+`ro-crate-metadata.json` kept byte-identical — was run through `--dry-run`. *(That crate and its
+one-off trimming script are **retired**: §14.4's rule is that fixtures come from `example/`, and
+§17.3's own measurement superseded this one against a workflow we control. The numbers below stand
+as the first measurement.)*
 
 **It exits 0 and produces a plan, but the plan is wrong.** Every defect is silent, so an
 exit-code check is not a sufficient test:
@@ -1307,9 +1309,12 @@ Two consequences worth recording:
 
 ### 17.5 Testing
 
-`tests/test_data/fenics_nextflow_rocrate.zip` and `build_nextflow_fixture.py` are **already
-committed** so the finding stays reproducible — but **no test asserts on them yet, deliberately**:
-today they would pin in the broken behaviour. Tests arrive with the code that fixes each item.
+`tests/test_data/nextflow_wf_rocrate.zip` is **generated from `example/nextflow_wf/` by
+`build_fixtures.py`**, the same way the Snakemake fixture is (§14.4) — so the finding stays
+reproducible *and* re-cuttable when `nf-prov` changes. It reproduces the §17.3 measurement exactly
+(113 objects, 59 steps, 9 files wrongly reported missing), which makes it the regression target for
+this phase. **No test asserts on it yet, deliberately**: today they would pin in the broken
+behaviour. Tests arrive with the code that fixes each item.
 
 **The structure is the point, not the count.** Modularity is only proven if the
 producer-independent assertions are **parametrised over every fixture** rather than written once per

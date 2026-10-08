@@ -6,32 +6,54 @@ changes (as in `IMPLEMENTATION_PLAN.md` §14, where the Snakemake plugin moved r
 changed its crate shape), the fixtures are re-cut by **running a script**, not by hunting for a new
 crate and trimming it.
 
-| Fixture | Generated from | Producer |
-|---|---|---|
-| `snakemake_wf_rocrate.zip` | `example/snakemake_wf/` | `snakemake-report-plugin-rocrate` 0.1.0 |
+| Fixture | Generated from | Producer | Status |
+|---|---|---|---|
+| `snakemake_wf_rocrate.zip` | `example/snakemake_wf/` | `snakemake-report-plugin-rocrate` 0.1.0 | the suite's primary fixture |
+| `nextflow_wf_rocrate.zip` | `example/nextflow_wf/` | Nextflow + `nf-prov` 1.7.0 | **no test asserts on it yet** — see below |
 
 ## Regenerating
 
-    python tests/test_data/build_fixtures.py            # all
-    python tests/test_data/build_fixtures.py --list     # show what would be done
-    python tests/test_data/build_fixtures.py --only snakemake_wf
+    python tests/test_data/build_fixtures.py                   # all
+    python tests/test_data/build_fixtures.py --list            # show what would be done
+    python tests/test_data/build_fixtures.py --only nextflow_wf
+    python tests/test_data/build_fixtures.py --skip-run        # re-cut from output already on disk
 
-Needs the `snakemake-env` environment with the reporter plugin installed, and `conda` on `PATH` —
-see `example/snakemake_wf/readme.md` → requirements. The script runs the workflow, runs the
-reporter, and copies the crate here. The workflow's outputs are dummy files, so **no trimming or
-stubbing step is needed** and the whole crate is ~31 kB.
+Prerequisites are per-example and the script installs nothing — see each workflow's `readme.md`.
+Both need `conda` on `PATH`; Snakemake additionally needs `snakemake-env` with the reporter plugin,
+Nextflow needs `nextflow` (it fetches `nf-prov` itself on first run).
 
-After regenerating, expect the counts asserted in `tests/test_planner.py` (54 objects, 37 ENTRY,
-17 steps, 37 datasets) to need updating if the workflow or plugin changed what it emits — that is
-the fixture doing its job.
+The workflows' outputs are dummy files, so **no trimming or stubbing step is needed**.
+
+`--skip-run` re-cuts a fixture from whatever the workflow last produced, which is useful when only
+the packaging changed and re-running would be wasted work.
+
+### The two engines package crates differently
+
+- **Snakemake** — the reporter writes a packaged `.zip`; the script just copies it.
+- **Nextflow** — `nf-prov` writes a bare `ro-crate-metadata.json` *into the launch directory*, so
+  the script zips the crate itself, excluding engine scratch (`work/`, `.nextflow*`,
+  `__pycache__`). Verified safe: no `File` entity in the graph resolves into `work/`.
+  It also **saves and restores `nextflow.config`**, because `nf-prov` overwrites that file in place
+  with the resolved configuration and would otherwise clobber the committed source.
+
+## Why the Nextflow fixture has no tests
+
+The uploader does not handle Nextflow crates correctly yet — the provenance graph comes out empty
+(0 of 59 steps linked) and 9 files are wrongly reported missing. That is `IMPLEMENTATION_PLAN.md`
+§17 (Phase 6). Asserting on today's output would pin the broken behaviour in, so the fixture is
+committed as a **regression target** and the tests arrive with the fixes. It reproduces the §17.3
+measurement exactly: 113 objects, 54 ENTRY, 59 steps, 9 missing.
 
 ## What was removed
 
-Two fixtures were dropped when this became example-derived (recoverable from git history):
+Fixtures dropped when this became example-derived (all recoverable from git history):
 
-- **`fenics_rocrate.zip`** — cut by the old `build_fixture.py` from a 120 MB crate that exists only
-  on the original machine, so nobody else could regenerate it. It covered the superseded reporter's
-  oldest reference shape, which `IMPLEMENTATION_PLAN.md` §16 puts **out of scope**.
+- **`fenics_rocrate.zip`** and its `build_fixture.py` — cut from a 120 MB crate that exists only on
+  the original machine. It covered the superseded Snakemake reporter's oldest reference shape,
+  which §16 puts **out of scope**.
+- **`fenics_nextflow_rocrate.zip`** and its `build_nextflow_fixture.py` — trimmed from an
+  externally-obtained Nextflow crate. Replaced by `nextflow_wf_rocrate.zip`, which is generated
+  from a workflow in this repository and so can be re-cut when `nf-prov` changes.
 - **`snakemake_rocrate_plugin_upstream.zip`** — the plugin repository's own example, downloaded. It
-  checked that our example workflow is not unrepresentative, which was useful once (§14.2 confirmed
-  the same two defects on it) but is not worth keeping a downloaded blob for.
+  served its purpose once (§14.2 confirmed the same defects independently of our workflow) and is
+  not worth keeping a downloaded blob for.

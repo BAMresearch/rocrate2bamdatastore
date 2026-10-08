@@ -167,13 +167,16 @@ re-measured against the current `snakemake-report-plugin-rocrate` on 2026-10-08
 - The suite is **fully offline** — no pybis, no server, no credentials. This holds because `pybis`
   is imported only inside `backend/pybis_backend.py` (Phase 2); keep it that way.
 - Test data is **generated from the example workflows in this repository**, never downloaded or
-  cut from a crate that lives on one machine. `tests/test_data/snakemake_wf_rocrate.zip` comes from
-  `example/snakemake_wf/`; regenerate every fixture with
-  `python tests/test_data/build_fixtures.py` (needs `snakemake-env` + the reporter plugin — see
-  that example's `readme.md`). The workflow's outputs are dummy files, so no trimming is needed.
+  cut from a crate that lives on one machine:
+  `snakemake_wf_rocrate.zip` ← `example/snakemake_wf/`, `nextflow_wf_rocrate.zip` ←
+  `example/nextflow_wf/`. Regenerate with `python tests/test_data/build_fixtures.py`
+  (`--only <name>`, or `--skip-run` to re-cut from output already on disk); prerequisites are in
+  each example's `readme.md`. Outputs are dummy files, so no trimming is needed.
   **Keep this property**: when a reporter plugin changes, fixtures are re-cut by running the
-  script, which is what made the §14 plugin move cheap to diagnose. See
-  `tests/test_data/README.md`.
+  script, which is what made the §14 plugin move cheap to diagnose.
+- **No test asserts on the Nextflow fixture yet** — the uploader does not handle those crates
+  correctly (0 of 59 steps linked; §17). It is committed as a Phase 6 regression target; asserting
+  on today's output would pin the broken behaviour in. See `tests/test_data/README.md`.
 - `tests/conftest.py`'s `crate_dir` fixture extracts the fixture zip into a directory, for tests
   that need to mutate a file on disk (e.g. delete one to exercise the missing-file policy).
 
