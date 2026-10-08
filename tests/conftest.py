@@ -8,18 +8,20 @@ import pytest
 from rocrate2openbis.crate import parser, reader
 from rocrate2openbis.plan import planner, spec
 
-FIXTURE_CRATE = pathlib.Path(__file__).resolve().parent / "test_data" / "fenics_rocrate.zip"
+FIXTURE_CRATE = pathlib.Path(__file__).resolve().parent / "test_data" / "snakemake_wf_rocrate.zip"
 DEFAULT_COLLECTION = "1_1"
-"""The collection name the shared fixtures build into — arbitrary, but matches the fixture's
-original run key, so file/step codes read the same as they always have (IMPLEMENTATION_PLAN.md
-§13.2 keys codes off the collection, not a run key)."""
+"""The collection name the shared fixtures build into. Arbitrary — it only has to be stable, since
+object codes are keyed off the collection rather than anything in the crate
+(IMPLEMENTATION_PLAN.md §13.2)."""
 
 
 @pytest.fixture(scope="session")
 def crate_zip() -> pathlib.Path:
-    """Path to the trimmed single-run RO-Crate test fixture (see tests/test_data/build_fixture.py)."""
+    """Path to the RO-Crate fixture generated from ``example/snakemake_wf`` (see build_fixtures.py)."""
     if not FIXTURE_CRATE.exists():
-        pytest.skip(f"test fixture missing: {FIXTURE_CRATE} (run tests/test_data/build_fixture.py)")
+        pytest.skip(
+            f"test fixture missing: {FIXTURE_CRATE} (run tests/test_data/build_fixtures.py)"
+        )
     return FIXTURE_CRATE
 
 

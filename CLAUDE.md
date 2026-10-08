@@ -6,7 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `rocrate2openbis` — a Python CLI that uploads the contents of an RO-Crate (the files + provenance
 of a computational-workflow run) into the BAM **openBIS** datastore via `pybis`. The input crate
-is the one produced by the Snakemake report plugin `snakemake-report-plugin-metadata4ing`, so any
+is the one produced by the Snakemake report plugin `snakemake-report-plugin-rocrate` (§14 — it
+superseded `snakemake-report-plugin-metadata4ing`), so any
 Snakemake workflow that enables that reporter is uploadable with no workflow-specific code.
 
 **Status: prototype — read and write paths working, flat single-collection model.** Done so far:
@@ -40,8 +41,9 @@ All three phases reviewed by the Sonnet lead reviewer; committed on branch
 Full offline `pytest` suite (78 tests), still no `pybis` import.
 
 **Next: Phase 4** — adopt the final openBIS datamodel once it is decided (a one-file change in
-`mapping.py`), and file the upstream bug reports (inverted per-step timestamps; ask the plugin for
-checksums + the resolved shell command).
+`mapping.py`), and file the remaining upstream asks (checksums + the resolved shell command — the
+inverted-timestamp report is no longer needed, the new reporter fixed it; IMPLEMENTATION_PLAN.md
+§16.2).
 
 **`IMPLEMENTATION_PLAN.md` is the authoritative design and `HANDOVER.md` records the findings behind
 it — read both before writing pipeline code.** The plan's §13.5 phasing table (which supersedes the
@@ -61,9 +63,9 @@ black . && isort .                            # format (config in pyproject.toml
 black --check . && isort --check-only .       # CI-style check
 
 rocrate2openbis --help
-rocrate2openbis --space 7.7_ARADERMA --project P --collection RUN_1_1 --dry-run tests/test_data/fenics_rocrate.zip
+rocrate2openbis --space 7.7_ARADERMA --project P --collection RUN_1_1 --dry-run tests/test_data/snakemake_wf_rocrate.zip
 
-python tests/test_data/build_fixture.py       # rebuild the trimmed fixture from the real crate
+python tests/test_data/build_fixtures.py      # regenerate fixtures from example/ (needs snakemake-env)
 ```
 
 ## Virtual environment
@@ -106,21 +108,30 @@ crate). Idempotency rides on deterministic codes + get-or-create, so re-running 
 
 ## Non-obvious facts about the input crate (do not relearn the hard way)
 
-These are verified in `HANDOVER.md §4` and drive the design:
-- **No shell command, no checksums, no author** anywhere in the crate. SHA-256 is computed by us
-  (it is the dedup key). The shell command is deliberately not stored (the Snakefile is uploaded).
-- **Per-step start/end times are inverted** (`endTime` precedes `startTime` by ~1–2 ms) — an
-  upstream bug, still worth reporting to the plugin. Store them verbatim; never compute a duration
-  (there is deliberately no `Step.duration`). **The tool itself no longer warns about it** — the
-  inversion is always smaller than openBIS's whole-second TIMESTAMP resolution (confirmed across
-  all 24 real steps in the full aggregate source, 2026-09-28), so it never renders as
-  `end_date < start_date` in openBIS, only as equal; `start_date`/`end_date` are written exactly as
-  reported (IMPLEMENTATION_PLAN.md §12 point 5).
-- **Snakemake job IDs run backwards.** Order steps by data dependency (input∩output), never by job
-  id or by the timestamps.
-- The parser source must never hardcode `"Fenics"` or crate-specific names (a test enforces this —
-  a holdover from when nested-crate detection lived here; Phase 3 dropped that detection entirely,
-  see §13). Timestamps are written as **Europe/Berlin** local time.
+Originally established in `HANDOVER.md §4` against the **superseded** `metadata4ing` reporter;
+re-measured against the current `snakemake-report-plugin-rocrate` on 2026-10-08
+(IMPLEMENTATION_PLAN.md §16.2). Only crates from the current reporter are in scope (§16).
+
+- **No shell command, no checksums, no author** anywhere in the crate. SHA-256 is computed by us.
+  The shell command is deliberately not stored (the Snakefile is uploaded instead).
+- **Snakemake job IDs run backwards** — still true: `GenerateMesh_4` → `RunSimulation_3` →
+  `PostProcessing_2` → `Convergence_plot_1`. Order steps by data dependency (input∩output), never
+  by job id. This is why `_order_steps` exists.
+- **A rule can run many times in one report.** A config sweep invokes the same rule once per
+  config, so the *stripped* rule name is not unique — codes use the `CreateAction` `@id` and the
+  readable per-invocation name lives in `$name` (§13.6).
+- **Steps reference `File` entities directly**, and a `File`'s `@id` *is* its crate-relative path,
+  so a reference needs no resolution. The `FormalParameter` indirection of the old reporter is gone
+  (§16.1); its `FormalParameter`s are workflow *parameter declarations* and are not referenced by
+  actions.
+- **Per-step timestamps are ISO-8601 with an offset** (`2026-09-28T10:56:31.406+00:00`).
+  `util/timestamps.localize_berlin` cannot parse that yet, so `start_date`/`end_date` are currently
+  wrong — a known defect with a `strict` xfail pinning it (§14.2, fixed in Phase 6). These values
+  already carry a timezone, so they must be *converted*, not reinterpreted as Berlin local time.
+  Never compute a duration (there is deliberately no `Step.duration`).
+  *(The old reporter's inverted `endTime` < `startTime` bug is **fixed upstream** — 0 of 17 steps
+  inverted. §12 point 5 is retained as the record of why no warning exists.)*
+- The parser source must never hardcode producer- or artifact-specific names — a test enforces it.
 - `ro-crate-metadata.json` / `provenance.*` are read for parsing but **never uploaded**.
 
 ## Conventions
@@ -155,11 +166,14 @@ These are verified in `HANDOVER.md §4` and drive the design:
 - Test files live under `tests/` with names matching `test_*.py`. Run `pytest` from the repo root.
 - The suite is **fully offline** — no pybis, no server, no credentials. This holds because `pybis`
   is imported only inside `backend/pybis_backend.py` (Phase 2); keep it that way.
-- Test data: the committed fixture `tests/test_data/fenics_rocrate.zip` is **one** trimmed per-run
-  subcrate (all metadata real, `mesh.msh` / `solution_field_data.zip` stubbed), extracted straight
-  out of the real 120 MB aggregate crate at `fenics-aggregate-rocrate/` (gitignored). Rebuild it
-  with `build_fixture.py` (`--run-key` picks which of the aggregate's subfolders to use, default
-  `1_1`).
+- Test data is **generated from the example workflows in this repository**, never downloaded or
+  cut from a crate that lives on one machine. `tests/test_data/snakemake_wf_rocrate.zip` comes from
+  `example/snakemake_wf/`; regenerate every fixture with
+  `python tests/test_data/build_fixtures.py` (needs `snakemake-env` + the reporter plugin — see
+  that example's `readme.md`). The workflow's outputs are dummy files, so no trimming is needed.
+  **Keep this property**: when a reporter plugin changes, fixtures are re-cut by running the
+  script, which is what made the §14 plugin move cheap to diagnose. See
+  `tests/test_data/README.md`.
 - `tests/conftest.py`'s `crate_dir` fixture extracts the fixture zip into a directory, for tests
   that need to mutate a file on disk (e.g. delete one to exercise the missing-file policy).
 

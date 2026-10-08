@@ -12,7 +12,9 @@ from rocrate2openbis.cli import main
 from rocrate2openbis.plan import spec
 
 
-def _missing(message: str = "mesh.msh is declared but absent") -> list[spec.PlanWarning]:
+def _missing(
+    message: str = "results/mesh_1/mesh.msh is declared but absent",
+) -> list[spec.PlanWarning]:
     return [spec.PlanWarning(kind=spec.MISSING_FILE, message=message)]
 
 
@@ -51,8 +53,8 @@ def test_dry_run_json_is_valid_and_complete(crate_zip: pathlib.Path, capsys: typ
     )
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["summary"]["objects"] == 10
-    assert payload["summary"]["datasets"] == 7
+    assert payload["summary"]["objects"] == 54
+    assert payload["summary"]["datasets"] == 37
     assert payload["warnings"]["counts"] == {}
 
 
@@ -106,9 +108,9 @@ def test_upload_path_runs_executor_through_backend(
 
     assert code == 0
     # The whole plan was written through the backend.
-    assert len(fake.objects) == 10
+    assert len(fake.objects) == 54
     assert fake.object_exists("7.7_ARADERMA", "P", "FILE_1_1_SNAKEFILE")
-    assert "created 10 objects" in capsys.readouterr().err
+    assert "created 54 objects" in capsys.readouterr().err
 
 
 def test_upload_preflight_failure_returns_two(
@@ -152,7 +154,7 @@ def test_resolve_missing_files_policy(
 def test_upload_skip_missing_file_creates_object_without_dataset(
     crate_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (crate_dir / "mesh.msh").unlink()  # declared in the crate, now absent from disk
+    (crate_dir / "results" / "mesh_1" / "mesh.msh").unlink()  # declared, now absent from disk
     fake = FakeBackend()
     monkeypatch.setattr(cli, "_make_backend", lambda args: fake)
 
@@ -171,14 +173,14 @@ def test_upload_skip_missing_file_creates_object_without_dataset(
     )
 
     assert code == 0
-    mesh = fake.object("S", "FILE_1_1_MESH_MSH")
+    mesh = fake.object("S", "FILE_1_1_RESULTS_MESH_1_MESH_MSH")
     assert mesh.dataset_types == set()  # object created, but no dataset for the absent file
 
 
 def test_upload_fail_missing_file_aborts_before_backend(
     crate_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (crate_dir / "mesh.msh").unlink()
+    (crate_dir / "results" / "mesh_1" / "mesh.msh").unlink()
 
     def _must_not_run(args: typing.Any) -> FakeBackend:
         raise AssertionError("backend must not be constructed when aborting on a missing file")

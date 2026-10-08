@@ -1,13 +1,15 @@
 """Turn a crate ``@graph`` into the frozen :mod:`~rocrate2openbis.crate.model`.
 
-This module is pure: it reads only the parsed JSON-LD, no disk or network. Two crate quirks are
-handled here (HANDOVER.md §4):
+This module is pure: it reads only the parsed JSON-LD, no disk or network.
 
-- **Step ordering is derived from data dependencies**, never from the job id (which counts
-  *backwards*) or the timestamps (which are inverted). Step *B* follows step *A* iff *B* consumes
-  one of *A*'s outputs; ties break on descending job id.
-- **The synthetic wrapper step** is detected structurally (no inputs and no outputs), never by
-  matching the string ``"benchmark"``.
+**Step ordering is derived from data dependencies**, never from the job id or the timestamps.
+Step *B* follows step *A* iff *B* consumes one of *A*'s outputs; ties break on descending job id.
+That stays the rule regardless of producer: it needs nothing from the crate but the links.
+
+A step with neither inputs nor outputs is treated as a **wrapper** and ordered last. The current
+reporter emits no such step — what to do with its run-level action instead is open
+(IMPLEMENTATION_PLAN.md §14.2) — so this is inert today, kept because the rule is structural
+rather than producer-specific.
 """
 
 import logging
@@ -18,8 +20,8 @@ from rocrate2openbis.crate import jsonld, model, reader
 
 logger = logging.getLogger(__name__)
 
-# RO-Crate / metadata4ing-plugin machinery files: read for parsing, never treated as payload.
-# These are fixed standard names, not artifact-specific — unlike run folders, which stay generic.
+# RO-Crate machinery files: read for parsing, never treated as payload. Fixed standard names, not
+# producer-specific. `provenance.*` is emitted by some reporters and not others; harmless either way.
 CRATE_MACHINERY_FILES: typing.Final[frozenset[str]] = frozenset(
     {"ro-crate-metadata.json", "provenance.jsonld", "provenance.ttl"}
 )
@@ -66,8 +68,12 @@ def _parse_step(entity: jsonld.Node, by_id: dict[str, jsonld.Node]) -> model.Ste
     else:
         rule_name, job_id = raw_name, None
 
-    inputs = tuple(_param_path(fp, by_id) for fp in jsonld.ref_ids(entity.get("object")))
-    outputs = tuple(_param_path(fp, by_id) for fp in jsonld.ref_ids(entity.get("result")))
+    # The reporter points `object` / `result` straight at the `File` entity, whose `@id` *is* the
+    # crate-relative path — so the reference needs no resolution. `@id` is also the identity
+    # JSON-LD guarantees unique, and what the planner keys object codes off (§13.2). Indirect
+    # references (Nextflow's `#task` placeholders) are Phase 6 — see §14.5.
+    inputs = jsonld.ref_ids(entity.get("object"))
+    outputs = jsonld.ref_ids(entity.get("result"))
     tools = tuple(
         _parse_tool(tid, by_id)
         for tid in jsonld.ref_ids(entity.get("instrument"))
@@ -105,13 +111,6 @@ def _parse_tool(entity_id: str, by_id: dict[str, jsonld.Node]) -> model.Tool:
     return model.Tool(
         id=entity_id, name=entity.get("name", entity_id), version=entity.get("softwareVersion")
     )
-
-
-def _param_path(formal_parameter_id: str, by_id: dict[str, jsonld.Node]) -> str:
-    """Resolve a ``FormalParameter`` reference to the crate-relative path of its file."""
-    param = by_id.get(formal_parameter_id, {})
-    work_example = jsonld.ref_id(param.get("workExample"))
-    return work_example or param.get("name", formal_parameter_id)
 
 
 def _order_steps(steps: tuple[model.Step, ...]) -> tuple[model.Step, ...]:
