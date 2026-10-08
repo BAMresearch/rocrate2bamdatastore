@@ -17,10 +17,10 @@ def test_execute_writes_the_whole_plan(crate_plan: spec.UploadPlan) -> None:
     result = executor.execute(crate_plan, backend)
 
     assert result.ok
-    assert result.created_objects == 10
+    assert result.created_objects == 54
     assert result.created_collections == 1
-    assert result.attached_datasets == 7
-    assert len(backend.objects) == 10
+    assert result.attached_datasets == 37
+    assert len(backend.objects) == 54
 
 
 def test_execute_is_idempotent(crate_plan: spec.UploadPlan) -> None:
@@ -32,39 +32,40 @@ def test_execute_is_idempotent(crate_plan: spec.UploadPlan) -> None:
     assert second.created_objects == 0
     assert second.created_collections == 0
     assert second.attached_datasets == 0
-    assert second.skipped_objects == 10
-    assert second.skipped_datasets == 7
-    assert len(backend.objects) == 10  # no duplicates
+    assert second.skipped_objects == 54
+    assert second.skipped_datasets == 37
+    assert len(backend.objects) == 54  # no duplicates
     # Links are re-applied every run (same end state, no reads to diff against) — a resume is a
-    # no-op for objects/datasets but still re-sets each edge: the Snakefile and the two real steps.
-    # The benchmark wrapper step authors no links (no object/result in the crate).
-    assert second.linked_objects == 3
+    # no-op for objects/datasets but still re-sets each edge. 18 objects carry links: the 17 steps
+    # plus the Snakefile, which owns the spine to its scripts (§6).
+    assert second.linked_objects == 18
 
 
 def test_execute_links_the_mesh_chain_one_side_each(crate_plan: spec.UploadPlan) -> None:
     backend = FakeBackend()
     executor.execute(crate_plan, backend)
 
-    create_mesh = backend.object(SPACE, "STEP_1_1_PROCESSING_STEP_2")
-    run_simulation = backend.object(SPACE, "STEP_1_1_PROCESSING_STEP_1")
-    mesh = backend.object(SPACE, "FILE_1_1_MESH_MSH")
+    create_mesh = backend.object(SPACE, "STEP_1_1_ACTION_4")
+    run_simulation = backend.object(SPACE, "STEP_1_1_ACTION_3")
+    mesh = backend.object(SPACE, "FILE_1_1_RESULTS_MESH_1_MESH_MSH")
 
     # mesh.msh is create_mesh's child and run_simulation's parent — one object, chain linked.
-    assert "FILE_1_1_MESH_MSH" in create_mesh.children
-    assert "FILE_1_1_MESH_MSH" in run_simulation.parents
+    assert "FILE_1_1_RESULTS_MESH_1_MESH_MSH" in create_mesh.children
+    assert "FILE_1_1_RESULTS_MESH_1_MESH_MSH" in run_simulation.parents
     # ...and the edge is authored on one side only: the ENTRY itself carries no links.
     assert mesh.parents == ()
     assert mesh.children == ()
 
 
-def test_execute_leaves_the_benchmark_step_unlinked(crate_plan: spec.UploadPlan) -> None:
+def test_execute_writes_the_run_wrapper_step(crate_plan: spec.UploadPlan) -> None:
     backend = FakeBackend()
     executor.execute(crate_plan, backend)
 
-    # The synthetic benchmark step declares no object/result, so it is written with no links at all.
-    benchmark = backend.object(SPACE, "STEP_1_1_PROCESSING_STEP_BENCHMARK")
-    assert benchmark.parents == ()
-    assert benchmark.children == ()
+    # This plugin's run wrapper declares the run's overall inputs and outputs, so unlike the old
+    # `benchmark` wrapper it is NOT synthetic and is written WITH links that duplicate the real
+    # steps' edges. Pinned as current behaviour; IMPLEMENTATION_PLAN.md §14.2 keeps the policy open.
+    wrapper = backend.object(SPACE, "STEP_1_1_ACTION_WORKFLOW_RUN")
+    assert wrapper.parents != () or wrapper.children != ()
 
 
 def test_session_refreshed_before_linking(crate_plan: spec.UploadPlan) -> None:
@@ -134,18 +135,18 @@ class _FailOnCode(FakeBackend):
 def test_continue_on_error_records_failure_and_stops_that_collection(
     crate_plan: spec.UploadPlan,
 ) -> None:
-    backend = _FailOnCode("FILE_1_1_MESH_MSH")
+    backend = _FailOnCode("FILE_1_1_RESULTS_MESH_1_MESH_MSH")
     result = executor.execute(crate_plan, backend, continue_on_error=True)
 
     assert not result.ok
     assert any(where == "1_1" for where, _ in result.failures)
     # The object ordered before the failing one was still written...
-    assert backend.object_exists(SPACE, "P", "FILE_1_1_CREATE_MESH_PY")
+    assert backend.object_exists(SPACE, "P", "FILE_1_1_ENVS_DUMMY_YML")
     # ...but nothing ordered after the failure in this (only) collection was.
-    assert not backend.object_exists(SPACE, "P", "STEP_1_1_PROCESSING_STEP_2")
+    assert not backend.object_exists(SPACE, "P", "STEP_1_1_ACTION_4")
 
 
 def test_fail_fast_propagates(crate_plan: spec.UploadPlan) -> None:
-    backend = _FailOnCode("FILE_1_1_MESH_MSH")
+    backend = _FailOnCode("FILE_1_1_RESULTS_MESH_1_MESH_MSH")
     with pytest.raises(RuntimeError, match="boom"):
         executor.execute(crate_plan, backend, continue_on_error=False)

@@ -89,6 +89,13 @@ pytest                 # offline test suite, runs against tests/test_data/
 black . && isort .     # formatting
 ```
 
-The fixture in `tests/test_data/` is a trimmed copy of the real crate (all metadata kept, the heavy
-`mesh.msh` / `solution_field_data.zip` payloads stubbed). Rebuild it from the real 120 MB crate
-with `python tests/test_data/build_fixture.py`.
+The fixtures in `tests/test_data/` are **generated from the example workflows in this repository**
+(`example/snakemake_wf/`), so they can be re-cut whenever a reporter plugin changes:
+
+```bash
+python tests/test_data/build_fixtures.py
+```
+
+That needs the `snakemake-env` environment with the reporter plugin installed — see
+[`example/snakemake_wf/readme.md`](example/snakemake_wf/readme.md). Details and the rationale are in
+[`tests/test_data/README.md`](tests/test_data/README.md).

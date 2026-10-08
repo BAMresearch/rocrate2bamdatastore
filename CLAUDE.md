@@ -6,7 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `rocrate2openbis` — a Python CLI that uploads the contents of an RO-Crate (the files + provenance
 of a computational-workflow run) into the BAM **openBIS** datastore via `pybis`. The input crate
-is the one produced by the Snakemake report plugin `snakemake-report-plugin-metadata4ing`, so any
+is the one produced by the Snakemake report plugin `snakemake-report-plugin-rocrate` (§14 — it
+superseded `snakemake-report-plugin-metadata4ing`), so any
 Snakemake workflow that enables that reporter is uploadable with no workflow-specific code.
 
 **Status: prototype — read and write paths working, flat single-collection model.** Done so far:
@@ -61,9 +62,9 @@ black . && isort .                            # format (config in pyproject.toml
 black --check . && isort --check-only .       # CI-style check
 
 rocrate2openbis --help
-rocrate2openbis --space 7.7_ARADERMA --project P --collection RUN_1_1 --dry-run tests/test_data/fenics_rocrate.zip
+rocrate2openbis --space 7.7_ARADERMA --project P --collection RUN_1_1 --dry-run tests/test_data/snakemake_wf_rocrate.zip
 
-python tests/test_data/build_fixture.py       # rebuild the trimmed fixture from the real crate
+python tests/test_data/build_fixtures.py      # regenerate fixtures from example/ (needs snakemake-env)
 ```
 
 ## Virtual environment
@@ -155,11 +156,14 @@ These are verified in `HANDOVER.md §4` and drive the design:
 - Test files live under `tests/` with names matching `test_*.py`. Run `pytest` from the repo root.
 - The suite is **fully offline** — no pybis, no server, no credentials. This holds because `pybis`
   is imported only inside `backend/pybis_backend.py` (Phase 2); keep it that way.
-- Test data: the committed fixture `tests/test_data/fenics_rocrate.zip` is **one** trimmed per-run
-  subcrate (all metadata real, `mesh.msh` / `solution_field_data.zip` stubbed), extracted straight
-  out of the real 120 MB aggregate crate at `fenics-aggregate-rocrate/` (gitignored). Rebuild it
-  with `build_fixture.py` (`--run-key` picks which of the aggregate's subfolders to use, default
-  `1_1`).
+- Test data is **generated from the example workflows in this repository**, never downloaded or
+  cut from a crate that lives on one machine. `tests/test_data/snakemake_wf_rocrate.zip` comes from
+  `example/snakemake_wf/`; regenerate every fixture with
+  `python tests/test_data/build_fixtures.py` (needs `snakemake-env` + the reporter plugin — see
+  that example's `readme.md`). The workflow's outputs are dummy files, so no trimming is needed.
+  **Keep this property**: when a reporter plugin changes, fixtures are re-cut by running the
+  script, which is what made the §14 plugin move cheap to diagnose. See
+  `tests/test_data/README.md`.
 - `tests/conftest.py`'s `crate_dir` fixture extracts the fixture zip into a directory, for tests
   that need to mutate a file on disk (e.g. delete one to exercise the missing-file policy).
 
