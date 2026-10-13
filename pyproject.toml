@@ -12,6 +12,10 @@ authors = [{ name = "Annika Radermacher" }]
 dependencies = [
     "pybis",
     "PyYAML>=6",
+    # Crate parsing is expressed as SPARQL over the crate's JSON-LD (IMPLEMENTATION_PLAN.md §15),
+    # which is what makes one query set cover several workflow engines. This reverses §3's original
+    # "deliberately not using rdflib"; the @context documents are vendored so the parse stays offline.
+    "rdflib>=7",
 ]
 
 [project.optional-dependencies]
@@ -22,6 +26,11 @@ rocrate2openbis = "rocrate2openbis.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+# The vendored RO-Crate @context documents and the SPARQL queries are loaded at runtime.
+"rocrate2openbis.crate" = ["contexts/*.jsonld"]
+"rocrate2openbis.crate.queries" = ["*.rq"]
 
 [tool.black]
 line-length = 100

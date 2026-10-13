@@ -1,6 +1,14 @@
-"""Turn a crate ``@graph`` into the frozen :mod:`~rocrate2openbis.crate.model`.
+"""Turn a crate's RDF graph into the frozen :mod:`~rocrate2openbis.crate.model`, by querying it.
 
-This module is pure: it reads only the parsed JSON-LD, no disk or network.
+The crate is read by running SPARQL over its RDF form (built by :mod:`~rocrate2openbis.crate.rdf`)
+rather than by walking the JSON-LD ``@graph`` by hand (IMPLEMENTATION_PLAN.md §15). One shared link
+query (``queries/links.rq``) resolves step→file references across every producer's crate shape via
+``UNION`` branches, so a workflow engine whose shape is already covered needs no new code (§15.4).
+File, step-metadata and tool extraction are plain single-subject lookups on the same graph; step
+*classification* and *ordering* stay in Python, which is where §15.3 shows they belong.
+
+This module is pure: it reads only the parsed metadata (``raw.rdf`` and ``raw.graph``), no disk or
+network.
 
 **Step ordering is derived from data dependencies**, never from the job id or the timestamps.
 Step *B* follows step *A* iff *B* consumes one of *A*'s outputs; ties break on descending job id.
@@ -12,105 +20,186 @@ reporter emits no such step — what to do with its run-level action instead is 
 rather than producer-specific.
 """
 
+import functools
+import importlib.resources
 import logging
 import re
 import typing
 
-from rocrate2openbis.crate import jsonld, model, reader
+import rdflib
+
+from rocrate2openbis.crate import jsonld, model, rdf, reader
 
 logger = logging.getLogger(__name__)
 
+_QUERY_PACKAGE: typing.Final[str] = "rocrate2openbis.crate.queries"
+
 # RO-Crate machinery files: read for parsing, never treated as payload. Fixed standard names, not
-# producer-specific. `provenance.*` is emitted by some reporters and not others; harmless either way.
+# producer-specific. `provenance.*` is emitted by some reporters, not others; harmless either way.
 CRATE_MACHINERY_FILES: typing.Final[frozenset[str]] = frozenset(
     {"ro-crate-metadata.json", "provenance.jsonld", "provenance.ttl"}
 )
 
 _JOB_ID_RE: typing.Final[re.Pattern[str]] = re.compile(r"^(?P<rule>.+)_(?P<job>\d+)$")
 
+# schema.org as the vendored contexts map it (`http`, not `https`). Shared with the SPARQL queries.
+_SDO: typing.Final[rdflib.Namespace] = rdf.SCHEMA
+
+
+@functools.lru_cache(maxsize=None)
+def _query(name: str) -> str:
+    """Return the text of the SPARQL query ``name`` from the ``queries`` package (cached)."""
+    return importlib.resources.files(_QUERY_PACKAGE).joinpath(name).read_text(encoding="utf-8")
+
+
+def _id_of(iri: rdflib.term.Node) -> str:
+    """Strip :data:`~rocrate2openbis.crate.rdf.CRATE_BASE` off a crate-internal IRI.
+
+    A crate-relative ``@id`` resolves to ``http://crate.local/<@id>``; this recovers the original
+    ``@id`` (a crate-relative path for files, a fragment like ``#action_4`` for actions). An IRI
+    outside the crate base (an external URL) is returned unchanged.
+    """
+    text = str(iri)
+    base = rdf.CRATE_BASE
+    return text[len(base) :] if text.startswith(base) else text
+
 
 def parse(raw: reader.RawCrate) -> model.Crate:
     """Build the :class:`~rocrate2openbis.crate.model.Crate` from an extracted raw crate."""
-    by_id = jsonld.index_by_id(raw.graph)
+    graph = raw.rdf
+    links = _extract_links(graph)
+    files = _extract_files(graph)
+    steps = tuple(_build_step(graph, action, links) for action in _create_actions(graph))
+    ordered = _order_steps(steps)
+
+    # The root Dataset's `mainEntity` is a descriptor on the crate itself, not a producer-specific
+    # step link, so it is read from the JSON `@graph` where `reader.root_dataset` already finds it.
     root = reader.root_dataset(raw.graph)
     main_entity = jsonld.ref_id(root.get("mainEntity"))
 
-    files = tuple(
-        model.FileEntity(
-            id=entity["@id"],
-            name=entity.get("name", entity["@id"]),
-            encoding_format=entity.get("encodingFormat"),
-            types=jsonld.as_type_tuple(entity.get("@type")),
-        )
-        for entity in raw.graph
-        if "File" in jsonld.as_type_tuple(entity.get("@type"))
-        and entity["@id"].rsplit("/", 1)[-1] not in CRATE_MACHINERY_FILES
-    )
-
-    steps = tuple(_parse_step(e, by_id) for e in raw.graph if _is_create_action(e))
-    ordered = _order_steps(steps)
     return model.Crate(
         profile=raw.profile, root=raw.root, files=files, steps=ordered, main_entity=main_entity
     )
 
 
-def _is_create_action(entity: jsonld.Node) -> bool:
-    """Whether a graph entity is a ``CreateAction`` (a step)."""
-    return "CreateAction" in jsonld.as_type_tuple(entity.get("@type"))
+def _create_actions(graph: rdflib.Graph) -> list[rdflib.term.Node]:
+    """Return every ``CreateAction`` subject, sorted by IRI for a deterministic step order."""
+    return sorted(graph.subjects(rdflib.RDF.type, _SDO.CreateAction), key=str)
 
 
-def _parse_step(entity: jsonld.Node, by_id: dict[str, jsonld.Node]) -> model.Step:
-    """Build one :class:`~rocrate2openbis.crate.model.Step` from a ``CreateAction`` entity."""
-    raw_name = entity.get("name", entity["@id"])
+def _extract_links(graph: rdflib.Graph) -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
+    """Resolve step→file links for every action via the shared ``links.rq`` query (§15).
+
+    Returns:
+        A map ``action @id`` → ``(inputs, outputs)``, each a sorted tuple of crate-relative paths.
+        SPARQL results are unordered, so the paths are sorted for determinism; nothing downstream
+        depends on their sequence (links are compared as sets).
+    """
+    inputs: dict[str, set[str]] = {}
+    outputs: dict[str, set[str]] = {}
+    for row in graph.query(_query("links.rq")):
+        action = _id_of(row.action)
+        side = inputs if str(row.role) == "in" else outputs
+        side.setdefault(action, set()).add(_id_of(row.file))
+
+    actions = set(inputs) | set(outputs)
+    return {
+        action: (
+            tuple(sorted(inputs.get(action, ()))),
+            tuple(sorted(outputs.get(action, ()))),
+        )
+        for action in actions
+    }
+
+
+def _extract_files(graph: rdflib.Graph) -> tuple[model.FileEntity, ...]:
+    """Build a :class:`~rocrate2openbis.crate.model.FileEntity` for every payload ``File``.
+
+    RO-Crate maps ``File`` onto ``schema.org/MediaObject``, so payloads are the ``MediaObject``
+    subjects; the standard crate-machinery files are excluded by name.
+    """
+    files: list[model.FileEntity] = []
+    for subject in graph.subjects(rdflib.RDF.type, _SDO.MediaObject):
+        file_id = _id_of(subject)
+        if file_id.rsplit("/", 1)[-1] in CRATE_MACHINERY_FILES:
+            continue
+        name = graph.value(subject, _SDO.name)
+        encoding = graph.value(subject, _SDO.encodingFormat)
+        types = tuple(sorted(_local_name(t) for t in graph.objects(subject, rdflib.RDF.type)))
+        files.append(
+            model.FileEntity(
+                id=file_id,
+                name=str(name) if name is not None else file_id,
+                encoding_format=str(encoding) if encoding is not None else None,
+                types=types,
+            )
+        )
+    return tuple(sorted(files, key=lambda f: f.id))
+
+
+def _build_step(
+    graph: rdflib.Graph,
+    action: rdflib.term.Node,
+    links: dict[str, tuple[tuple[str, ...], tuple[str, ...]]],
+) -> model.Step:
+    """Build one :class:`~rocrate2openbis.crate.model.Step` from a ``CreateAction`` subject."""
+    action_id = _id_of(action)
+    name = graph.value(action, _SDO.name)
+    raw_name = str(name) if name is not None else action_id
+
     match = _JOB_ID_RE.match(raw_name)
     if match:
         rule_name, job_id = match.group("rule"), int(match.group("job"))
     else:
         rule_name, job_id = raw_name, None
 
-    # The reporter points `object` / `result` straight at the `File` entity, whose `@id` *is* the
-    # crate-relative path — so the reference needs no resolution. `@id` is also the identity
-    # JSON-LD guarantees unique, and what the planner keys object codes off (§13.2). Indirect
-    # references (Nextflow's `#task` placeholders) are Phase 6 — see §14.5.
-    inputs = jsonld.ref_ids(entity.get("object"))
-    outputs = jsonld.ref_ids(entity.get("result"))
-    tools = tuple(
-        _parse_tool(tid, by_id)
-        for tid in jsonld.ref_ids(entity.get("instrument"))
-        if _is_tool(tid, by_id)
-    )
+    start_time = graph.value(action, _SDO.startTime)
+    end_time = graph.value(action, _SDO.endTime)
+    inputs, outputs = links.get(action_id, ((), ()))
+    tools = _tools_of(graph, action)
 
     return model.Step(
-        id=entity["@id"],
+        id=action_id,
         name=rule_name,
         raw_name=raw_name,
         job_id=job_id,
-        start_time=entity.get("startTime"),
-        end_time=entity.get("endTime"),
+        start_time=str(start_time) if start_time is not None else None,
+        end_time=str(end_time) if end_time is not None else None,
         inputs=inputs,
         outputs=outputs,
         tools=tools,
     )
 
 
-def _is_tool(entity_id: str, by_id: dict[str, jsonld.Node]) -> bool:
-    """Whether an instrument reference is a versioned ``SoftwareApplication`` (a real tool).
+def _tools_of(graph: rdflib.Graph, action: rdflib.term.Node) -> tuple[model.Tool, ...]:
+    """Return a step's instrument tools — versioned ``SoftwareApplication``s, sorted by ``@id``.
 
-    The version check structurally excludes the synthetic ``#snakemake`` wrapper, which carries no
-    ``softwareVersion``, without matching on its id.
+    The version check structurally excludes the synthetic ``#snakemake`` wrapper (it carries no
+    ``softwareVersion``) without matching on its id, and excludes the ``mainEntity`` workflow file
+    that a run-level action names as its instrument (it is not a ``SoftwareApplication``).
     """
-    entity = by_id.get(entity_id, {})
-    if "SoftwareApplication" not in jsonld.as_type_tuple(entity.get("@type")):
-        return False
-    return entity.get("softwareVersion") is not None
+    tools: list[model.Tool] = []
+    for instrument in graph.objects(action, _SDO.instrument):
+        if (instrument, rdflib.RDF.type, _SDO.SoftwareApplication) not in graph:
+            continue
+        version = graph.value(instrument, _SDO.softwareVersion)
+        if version is None:
+            continue
+        name = graph.value(instrument, _SDO.name)
+        tools.append(
+            model.Tool(
+                id=_id_of(instrument),
+                name=str(name) if name is not None else _id_of(instrument),
+                version=str(version),
+            )
+        )
+    return tuple(sorted(tools, key=lambda t: t.id))
 
 
-def _parse_tool(entity_id: str, by_id: dict[str, jsonld.Node]) -> model.Tool:
-    """Build a :class:`~rocrate2openbis.crate.model.Tool` from a ``SoftwareApplication`` entity."""
-    entity = by_id.get(entity_id, {})
-    return model.Tool(
-        id=entity_id, name=entity.get("name", entity_id), version=entity.get("softwareVersion")
-    )
+def _local_name(iri: rdflib.term.Node) -> str:
+    """Return a type IRI's local name (``http://schema.org/MediaObject`` → ``MediaObject``)."""
+    text = str(iri)
+    return re.split(r"[#/]", text)[-1] or text
 
 
 def _order_steps(steps: tuple[model.Step, ...]) -> tuple[model.Step, ...]:
