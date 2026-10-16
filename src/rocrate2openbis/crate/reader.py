@@ -14,24 +14,28 @@ import tempfile
 import typing
 import zipfile
 
-from rocrate2openbis.crate import jsonld
+import rdflib
+
+from rocrate2openbis.crate import jsonld, rdf
+from rocrate2openbis.crate.errors import CrateError
 
 logger = logging.getLogger(__name__)
 
 CRATE_METADATA_FILENAME: typing.Final[str] = "ro-crate-metadata.json"
 
-
-class CrateError(Exception):
-    """The input is not a readable RO-Crate (missing metadata, unreadable zip, …)."""
+__all__ = ["CRATE_METADATA_FILENAME", "CrateError", "RawCrate", "open_crate", "root_dataset"]
 
 
 @dataclasses.dataclass(frozen=True)
 class RawCrate:
-    """The extracted crate: its root directory, parsed metadata graph, and profile label."""
+    """The extracted crate: its root directory, metadata (as JSON *and* RDF), and profile label."""
 
     root: pathlib.Path
     graph: list[dict[str, typing.Any]]
+    """The raw ``@graph`` list. Still used for the root ``Dataset``, ``mainEntity`` and the profile."""
     profile: str | None
+    rdf: rdflib.Graph
+    """The same metadata as RDF — what :mod:`~rocrate2openbis.crate.parser` queries (§15)."""
 
 
 def _load_graph(metadata_path: pathlib.Path) -> list[dict[str, typing.Any]]:
@@ -123,8 +127,9 @@ def open_crate(source: pathlib.Path) -> typing.Iterator[RawCrate]:
         else:
             raise CrateError(f"crate is neither a directory nor a zip: {source}")
 
-        graph = _load_graph(root_dir / CRATE_METADATA_FILENAME)
+        metadata_path = root_dir / CRATE_METADATA_FILENAME
+        graph = _load_graph(metadata_path)
         root = root_dataset(graph)
         profile = _profile_label(root)
 
-        yield RawCrate(root=root_dir, graph=graph, profile=profile)
+        yield RawCrate(root=root_dir, graph=graph, profile=profile, rdf=rdf.load_rdf(metadata_path))

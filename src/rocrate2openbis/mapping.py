@@ -152,9 +152,10 @@ def step_properties(
 ) -> dict[str, str]:
     """Build the ``EXPERIMENTAL_STEP`` property set for a rule invocation.
 
-    ``start_date`` / ``end_date`` are the crate's ``startTime`` / ``endTime`` localised to
-    Europe/Berlin (falling back to the verbatim string if unparseable), used as reported — never
-    turned into a computed duration.
+    ``start_date`` / ``end_date`` are the crate's ``startTime`` / ``endTime`` rendered in openBIS's
+    TIMESTAMP format (``util.timestamps``), used as reported — never turned into a computed
+    duration. A step that declares no usable time gets **neither property**, rather than an empty
+    one (§17.7).
 
     Args:
         name: The step's raw, job-id-numbered name (``create_mesh_2``, ``GenerateMesh_13``) — not
@@ -168,12 +169,15 @@ def step_properties(
     Returns:
         The property-name → value mapping for the EXPERIMENTAL_STEP.
     """
-    properties = {
-        STEP_NAME: name,
-        START_DATE: timestamps.localize_berlin(start_time) or (start_time or ""),
-        END_DATE: timestamps.localize_berlin(end_time) or (end_time or ""),
-        FINISHED_FLAG: "true",
-    }
+    properties = {STEP_NAME: name, FINISHED_FLAG: "true"}
+    # Omitted, not blanked, when a step declares no usable time — many reporters leave task
+    # timestamps out entirely (§17.7). openBIS rejects "" for a TIMESTAMP the same way it rejects
+    # "false" for a BOOLEAN (§5a), and the old code sent the raw unparsed string through, which
+    # openBIS would also reject. Absent is the only safe representation of "unknown".
+    for prop, raw in ((START_DATE, start_time), (END_DATE, end_time)):
+        formatted = timestamps.to_openbis(raw)
+        if formatted is not None:
+            properties[prop] = formatted
     notes = _step_notes(tools=tools, action_id=action_id)
     if notes:
         properties[NOTES] = notes

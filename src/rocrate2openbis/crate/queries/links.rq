@@ -1,0 +1,39 @@
+# Step -> file links, resolved uniformly across every producer's crate shape (IMPLEMENTATION_PLAN.md
+# §15). Each result row is one directed edge: (?action, ?role in {"in","out"}, ?file), where ?file
+# is the http://crate.local/ IRI of a payload entity. The UNION branches cover every shape measured
+# in §15.1 (metadata4ing workExample / name-join, rocrate direct-File, Nextflow publish bridge);
+# a producer whose shape is already one of these needs no new code.
+#
+# The `publish` name filter and bridge are the one tool-specific heuristic left in the query
+# (§15.3); replacing it with the structural 1->1 same-name rule awaits a second nf-prov crate. It is
+# inert for the snakemake crates in scope today (§16) — they emit no `publish` action.
+PREFIX sdo:  <http://schema.org/>
+PREFIX bs:   <https://bioschemas.org/>
+PREFIX rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+
+SELECT ?action ?role ?file WHERE {
+  ?action rdf:type sdo:CreateAction .
+  FILTER NOT EXISTS { ?action sdo:name "publish" }
+  {
+    # --- shape A: action -> FormalParameter -> workExample -> File
+    VALUES (?p ?role) { (sdo:object "in") (sdo:result "out") }
+    ?action ?p ?param . ?param rdf:type bs:FormalParameter ; sdo:workExample ?file .
+  } UNION {
+    # --- shape B: action -> FormalParameter, whose name is the crate-relative path
+    VALUES (?p ?role) { (sdo:object "in") (sdo:result "out") }
+    ?action ?p ?param . ?param rdf:type bs:FormalParameter ; sdo:name ?path .
+    FILTER NOT EXISTS { ?param sdo:workExample [] }
+    BIND(IRI(CONCAT("http://crate.local/", ?path)) AS ?file)
+  } UNION {
+    # --- shape C/D: action -> File directly
+    VALUES (?p ?role) { (sdo:object "in") (sdo:result "out") }
+    ?action ?p ?file . ?file rdf:type sdo:MediaObject .
+  } UNION {
+    # --- shape D: action -> #task placeholder, bridged by a `publish` action
+    VALUES (?p ?role) { (sdo:object "in") (sdo:result "out") }
+    ?action ?p ?placeholder .
+    FILTER NOT EXISTS { ?placeholder rdf:type sdo:MediaObject }
+    ?pub rdf:type sdo:CreateAction ; sdo:name "publish" ;
+         sdo:object ?placeholder ; sdo:result ?file .
+  }
+}

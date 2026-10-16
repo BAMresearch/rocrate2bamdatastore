@@ -38,7 +38,11 @@ class FileEntity:
     encoding_format: str | None
     """The declared ``encodingFormat`` (MIME type), if any."""
     types: tuple[str, ...]
-    """The ``@type``, always normalised to a tuple (e.g. ``("File", "ComputationalWorkflow")``)."""
+    """The ``@type`` local names, sorted (e.g. ``("ComputationalWorkflow", "MediaObject")``).
+
+    RO-Crate's ``File`` is read from RDF as ``schema.org/MediaObject``, so that is the label a plain
+    file carries here. Informational only — nothing downstream branches on it.
+    """
 
 
 @dataclasses.dataclass(frozen=True)
@@ -58,9 +62,9 @@ class Step:
     end_time: str | None
     """``endTime``, byte-identical to the crate; never parsed here."""
     inputs: tuple[str, ...]
-    """Crate-relative paths of the input files (from ``object`` → ``FormalParameter``)."""
+    """Crate-relative paths of the input files, resolved by the shared link query (§15), sorted."""
     outputs: tuple[str, ...]
-    """Crate-relative paths of the output files (from ``result`` → ``FormalParameter``)."""
+    """Crate-relative paths of the output files, resolved by the shared link query (§15), sorted."""
     tools: tuple[Tool, ...]
     """The ``SoftwareApplication`` instruments (excluding ``#snakemake``)."""
 

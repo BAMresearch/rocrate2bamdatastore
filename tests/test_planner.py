@@ -6,6 +6,7 @@ workflow is a five-config sweep, so it exercises the repeated-rule and shared-ba
 """
 
 import pathlib
+import re
 import typing
 
 import pytest
@@ -102,27 +103,18 @@ def test_plan_is_deterministic(crate_zip: pathlib.Path) -> None:
     assert build() == build()
 
 
-@pytest.mark.xfail(
-    reason="IMPLEMENTATION_PLAN.md §14.2 defect 1: snakemake-report-plugin-rocrate emits ISO-8601 "
-    "with an offset, which util/timestamps.localize_berlin cannot parse, so the raw string passes "
-    "through and openBIS would reject it. Fixed in Phase 6 — these values already carry a "
-    "timezone and must be converted, not reinterpreted as Europe/Berlin.",
-    strict=True,
-)
 def test_step_timestamps_reach_openbis_format(crate_plan: spec.UploadPlan) -> None:
-    import re
-
+    # Was an xfail: the reporter emits ISO-8601 with an offset, which the old naive-only parser
+    # could not read, so the raw string passed through and openBIS would have rejected it
+    # (§14.2 defect 1). Fixed — and the offset is *converted* into Berlin, not reinterpreted.
     openbis_ts = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{4}$")
     steps = [o for o in crate_plan.all_objects() if o.kind == spec.STEP_KIND]
     assert steps
     assert all(openbis_ts.match(o.properties["start_date"]) for o in steps)
+    assert all(openbis_ts.match(o.properties["end_date"]) for o in steps)
 
 
-def test_step_properties_are_present_even_though_dates_are_not_yet_valid(
-    crate_plan: spec.UploadPlan,
-) -> None:
-    # Guards the rest of the step mapping while the timestamp defect above is outstanding, so a
-    # regression elsewhere is not masked by the xfail.
+def test_step_properties_are_complete(crate_plan: spec.UploadPlan) -> None:
     step = object_by_code(crate_plan, GENERATE)
     assert step.properties["$name"] == "GenerateMesh_4"
     assert step.properties["finished_flag"] == "true"

@@ -563,7 +563,7 @@ The earlier open questions are now decided:
    written to `EXPERIMENTAL_STEP.start_date` / `end_date`. **Format confirmed live (Phase 2):**
    openBIS/pybis only keep the offset for `"%Y-%m-%d %H:%M:%S %z"` (e.g. `2026-06-30 18:59:12 +0200`)
    — any other form (ISO offset with a colon, or sub-second precision) makes pybis silently drop the
-   timezone. `util/timestamps.localize_berlin` emits exactly that; microseconds are dropped (openBIS
+   timezone. `util/timestamps.to_openbis` emits exactly that; microseconds are dropped (openBIS
    `TIMESTAMP` has none) — the model keeps the verbatim string, but nothing reads it back to compare
    (see point 5).
 2. **Snakefile linking → parent of the script ENTRYs** (§6).
@@ -696,6 +696,7 @@ collection, one required CLI flag, codes keyed by collection).
 | **3** | **done.** flat, single-collection model: `crate/reader.py` drops aggregate detection; `plan/naming.py` / `plan/planner.py` key codes off `--collection` instead of run key; `cli.py` gains required `--collection`, drops `--upload-subcrate-zips`; `plan/spec.py` / `render.py` drop `is_aggregate`/`n_runs`/`shared_run_count`. Reviewed by the Sonnet Lead reviewer (2026-09-25); no code findings, doc-staleness findings corrected in this same pass. **Live-write-confirmed against `playground` (2026-09-28)** — clean under the Fenics fixture. Timestamp "bug" warning removed (2026-09-28, verified across the full real dataset — never actually renders in openBIS, see §12 point 5). File and step codes corrected and then unified onto one convention — `<KIND>_<collection>_<sanitized RO-Crate @id>` — after `example/snakemake_wf` surfaced collisions (2026-09-29, §13.6). 78 tests pass, `README.md` updated to match. | done |
 | **4** | *(was Phase 3)* finalise the datamodel once the real object types are decided — adopt them in `mapping.py`; file the upstream bug reports | — |
 | **5** | *(was Phase 4, optional)* `provenance.jsonld` via rdflib → units; aggregate config/metric `PropertyValue`s → parameter objects — **note**: "aggregate" here was always about the *benchmark sweep's* config/metric properties, not the crate-nesting this section removes; revisit whether it still applies once Phase 3 lands | — |
+| **6** | **tool-agnosticism, starting with Nextflow (§17)** — make §1's premise true or scope it down honestly. Measured 2026-09-29/10-06: a Nextflow crate produces a plan but a *wrong* one, silently (0 of 59 steps linked). Two of its steps (a cycle check in `check_integrity`, wider timestamp parsing) close holes in guarantees this document already makes and are needed by the current Snakemake reporter too (§14.2), so they are worth doing regardless. §15 evaluates expressing the parsing as SPARQL instead. **Not blocked** — unlike 4 and 5, actionable now; touches only `crate/` + `plan/` | no |
 
 ### 13.6 Correction — one convention for both kinds, keyed off the RO-Crate `@id`
 
@@ -794,12 +795,16 @@ Both plugins run over `example/snakemake_wf`, same workflow, same data:
 Confirmed independently against the plugin's own example crate (`workflow-run.zip`): 0 missing,
 full chain, same two defects.
 
-**Verdict: it works, with two adaptations needed** — neither new, both already on the Phase 6 list:
+**Verdict: it works, with two adaptations needed** — neither new, both already on the Phase 6 list.
+One is now done:
 
-1. **Timestamps (required).** `util/timestamps.localize_berlin` parses only the old naive form, so
-   the ISO-8601 string passes through raw and openBIS would reject it. Important nuance: these
-   values **already carry a timezone** (`+00:00`), so they must be *converted* preserving their own
-   offset, **not** reinterpreted as Europe/Berlin — §12 point 1's assumption does not apply to them.
+1. **Timestamps — ✅ fixed 2026-10-08 (§17.10).** The old parser accepted only the naive form, so
+   the ISO-8601 string passed through raw and openBIS would have rejected it: **0 of 17** steps got
+   a valid `start_date`. Now **17 of 17** do. The nuance that made this a real fix and not a format
+   tweak: these values **already carry a timezone** (`+00:00`), so the instant must be *converted*
+   into Berlin, **not** reinterpreted as if the wall-clock reading were already local — §12 point
+   1's naive-means-Berlin assumption does not apply to them, and applying it anyway would have been
+   silently two hours wrong.
 2. **The run wrapper (decision needed).** `workflow run` declares the run's overall inputs and
    outputs, so unlike `benchmark` it escapes `is_synthetic = not inputs and not outputs` and
    uploads with links duplicating the real steps (86 edges vs 76). The same question arises for
@@ -834,9 +839,10 @@ The suite's primary fixture is now `snakemake_wf_rocrate.zip`, generated from
   and is not worth keeping a downloaded blob for.
 
 Switching the primary fixture surfaced the §14.2 timestamp defect *inside the suite*, which is
-where it belongs: `tests/test_planner.py::test_step_timestamps_reach_openbis_format` is an
-`xfail(strict=True)` referencing §14.2, so it **fails loudly the moment Phase 6 fixes the parsing**
-rather than quietly passing. The Berlin-localisation contract itself is unaffected — it is covered
+where it belongs: `tests/test_planner.py::test_step_timestamps_reach_openbis_format` was an
+`xfail(strict=True)` referencing §14.2. **It is now fixed (§17.10), and the strict xfail earned its
+keep** — it turned into an unexpected *pass* the moment the parser was widened, which is what
+prompted flipping it to an ordinary assertion instead of leaving a stale marker behind. The Berlin-localisation contract itself is unaffected — it is covered
 at unit level in `tests/test_util.py`, so dropping the old crate lost an integration path, not a
 guarantee.
 
@@ -861,7 +867,7 @@ traversal, so crates from different producers are read the same way. Evaluated e
 **all five shapes** now in hand.
 
 **Verdict: it works, and it is the right direction for the reference-resolution problem — but it
-replaces only part of §14.5's dialect seam, and it is not free.** §3's "deliberately not using
+replaces only part of §17.4's dialect seam, and it is not free.** §3's "deliberately not using
 rdflib" needs revisiting, not just overruling.
 
 ### 15.1 The evidence
@@ -879,7 +885,7 @@ direct-`File`, and the Nextflow `publish` bridge) was run over every available c
 
 **Cross-checked against the current parser, and the results are identical** where both produce
 output: 17/17, 16/16 and 2/2 actions with byte-identical input/output sets. The Nextflow row
-reproduces the hand-written §14.3 prototype **exactly** (17 steps, 139 edges). So SPARQL is not
+reproduces the hand-written §17.3 prototype **exactly** (17 steps, 139 edges). So SPARQL is not
 merely plausible here — it is *verified equivalent* on the shapes we have, including the one the
 current parser cannot do.
 
@@ -907,15 +913,15 @@ current parser cannot do.
 
 ### 15.3 What SPARQL does *not* solve
 
-This is the part that matters for §14.5's design. SPARQL subsumes the dialect's
+This is the part that matters for §17.4's design. SPARQL subsumes the dialect's
 `resolve_reference` — cleanly, and better than four hand-written branches. It does **not** touch:
 
 | Still needed | Why SPARQL cannot help |
 |---|---|
-| `file://` → archive path (§14.3) | a filesystem question, not a graph one. The absolute-path problem is unchanged |
+| `file://` → archive path (§17.3) | a filesystem question, not a graph one. **Resolved on the producer side** as of nf-prov 1.8.0 (§17.3): inputs routed through file params are copied into the crate with relative `@id`s, so no `file://` reaches the uploader. Longest-suffix resolution is now only *potentially* needed for `#task/<hash>` → `work/` intermediates |
 | **which actions are plumbing** | my query needed `FILTER NOT EXISTS { ?action sdo:name "publish" }` — a *name-based, tool-specific* heuristic, exactly what the dialect seam existed to contain |
 | timestamp format conversion | lexical, outside the query |
-| the run-wrapper decision (§14.2) | a policy choice |
+| the run-wrapper decision (§17.7) | a policy choice |
 
 On plumbing detection there is better news: `publish` actions **are** structurally identifiable —
 1→1 with an identical file name on both sides, matching **42/42** with **0 false positives** among
@@ -923,18 +929,18 @@ the 17 real actions. So the name heuristic can be replaced by a structural rule,
 tool-agnostic. That is inference from one crate and should be confirmed against another `nf-prov`
 crate before being relied on.
 
-### 15.4 Consequent change to the §14.5 plan
+### 15.4 Consequent change to the §17.4 plan
 
 The dialect seam does not disappear — it **shrinks and changes shape**:
 
-| §14.5 proposed | With SPARQL |
+| §17.4 proposed | With SPARQL |
 |---|---|
 | `resolve_reference()` per dialect | **one shared SPARQL query** with `UNION` branches; no per-producer code |
 | `prepare()` building alias tables | folded into the query (the `publish` bridge is a `UNION` branch) |
 | `matches()` shape detection | **largely unnecessary** — a query matching all shapes needs no discriminator. Keep only if a producer needs genuinely different *semantics*, not merely a different *structure* |
 | `classify()` COMPUTATION/PLUMBING/RUN_WRAPPER | **still needed**, as a structural predicate (see §15.3) |
 
-Net effect: fewer moving parts than §14.5, and a third workflow tool whose shape is already covered
+Net effect: fewer moving parts than §17.4, and a third workflow tool whose shape is already covered
 by a `UNION` branch needs **no code at all** — the original goal. The remaining producer-specific
 logic is one `classify()` predicate plus the shared path-resolution and timestamp fixes.
 
@@ -998,7 +1004,7 @@ Consequences:
 ### 16.3 What is deliberately *not* removed
 
 - **`is_synthetic` / wrapper ordering.** The current reporter emits no step with neither inputs nor
-  outputs, so this is inert — but the rule is *structural*, not producer-specific, and §14.2 leaves
+  outputs, so this is inert — but the rule is *structural*, not producer-specific, and §17.7 leaves
   the run-wrapper policy open. Deleting it would pre-empt that decision.
 - **`util/timestamps` naive parsing.** Still the live path (the new reporter's ISO-8601 is what
   Phase 6 must add, not replace), and its unit test pins current behaviour.
@@ -1006,3 +1012,572 @@ Consequences:
   by the old plugin. Superseded sections are marked, not deleted — the reasoning is the valuable
   part, and §14.1's three-shape table is precisely the evidence that producer detection must be
   structural rather than version-based.
+
+---
+
+## 17. Phase 6 — tool-agnosticism, starting with Nextflow
+
+§1 premises that targeting the *crate* rather than the workflow tool makes any crate-emitting
+workflow uploadable. That was only ever exercised against `snakemake-report-plugin-metadata4ing`
+output. This phase makes the premise true — or scopes it down honestly.
+
+**Not blocked.** Unlike Phase 4 (waiting on the final datamodel decision) and Phase 5 (optional),
+everything here is actionable now and touches only `crate/` + `plan/`.
+
+### 17.1 What was measured (2026-09-29)
+
+A Nextflow crate for the same Fenics example — obtained externally, trimmed 130 kB → 36 kB with
+`ro-crate-metadata.json` kept byte-identical — was run through `--dry-run`. *(That crate and its
+one-off trimming script are **retired**: §14.4's rule is that fixtures come from `example/`, and
+§17.3's own measurement superseded this one against a workflow we control. The numbers below stand
+as the first measurement.)*
+
+**It exits 0 and produces a plan, but the plan is wrong.** Every defect is silent, so an
+exit-code check is not a sufficient test:
+
+| # | Defect | Evidence |
+|---|---|---|
+| 1 | **3 declared files reported `MISSING` though present in the zip** — their datasets would silently not upload | `create_mesh.py`, `run_simulation.py`, `parameters_1_1.json` all resolve in the archive |
+| 2 | **Object codes up to 148 chars**, embedding the CI machine's absolute path | `FILE_NEXTFLOW_TEST_FILE_HOME_RUNNER_WORK_LINEAR_ELASTIC_…_RUN_SIMULATION_PY`. openBIS sample codes are length-limited (typically 60), so these would likely be **rejected at write time** — the offline fake backend does not model that limit |
+| 3 | **Self-cycles**: three `publish` steps carry the same file as both parent *and* child | e.g. `…PUBLISH_…_MESH_MSH` has `FILE_…_MESH_MSH` in both. **`check_integrity()` does not catch this** — it tests dangling refs and duplicate codes, not cycles |
+| 4 | **`start_date`/`end_date` not in openBIS TIMESTAMP format** | the run step gets `2026-08-18T13:58:21.659940212Z` verbatim; the other five get `''` |
+| 5 | **Tool plumbing uploaded as science**: three `publish` pseudo-steps become `EXPERIMENTAL_STEP`s | `publish` × 3 in the plan |
+
+### 17.2 The structural reading — smaller than it first looked
+
+An earlier draft of this section called the difference fundamental ("does not use
+`FormalParameter`"). **That was the wrong emphasis.** Nextflow's model is semantically the *same* as
+Snakemake's — `CreateAction.object` = inputs, `result` = outputs. What differs is one hop of
+indirection, plus an aliasing concept:
+
+| | Snakemake / metadata4ing | Nextflow |
+|---|---|---|
+| step → file | via a `FormalParameter` (`workExample`, else its `name`) | **directly** at the referent's `@id` |
+| file identity | one `File` per path | a file can appear **twice**: as a `#task/<hash>/<name>` `CreativeWork` (the work-dir copy) *and* as a `File` (the published copy) |
+| what `publish` does | n/a | bridges the two: `object` = the `#task/…` copy, `result` = the published `File` |
+
+Measured on the fixture, every `object`/`result` reference resolves to exactly one of:
+
+- a **`File` entity directly** (either `file:///…` for workflow sources, or crate-relative for
+  published outputs),
+- a **`#task/<hash>/<name>` `CreativeWork`** — carrying the *same* `name` and `encodingFormat` as
+  its published `File` twin, i.e. the same logical file at an earlier lifecycle stage,
+- or (once) a `PropertyValue` for a non-file parameter.
+
+That explains defects 3 and 5 exactly. `create_mesh`'s output is the `#task/…` copy while
+`run_simulation`'s input is the same `#task/…` copy — so **the real provenance chain is already
+expressible**; our parser just collapses both onto the published file via a `name` fallback, which
+is also what makes `publish` look like a self-cycle.
+
+So this is a scoped parser change, not a redesign.
+
+> **Partially superseded by §17.3.** The reading above is right that `#task/X/f` is an alias of a
+> published `File`, and that the `name` fallback is the bug. But this section originally concluded
+> that `publish` actions were therefore "a no-op worth dropping" — **that was wrong**, and §17.3
+> disproves it by measurement: the `publish` action is the *only* thing that says *which* published
+> file a `#task/X/f` alias refers to (its `name` is just a leaf, and several files share it). They
+> must be consumed as an alias table, not discarded. §17.3 also shows the self-cycle in §17.1
+> depended on `publishDir` pointing at the crate root; with `publishDir` to a subdirectory the
+> cycles vanish but no links form at all.
+
+### 17.3 Second measurement — our own Nextflow workflow (2026-10-06)
+
+The findings above came from one externally-produced crate, which left open whether they were
+artifacts of that particular CI run. So `example/nextflow_wf/` was built: a 1:1 Nextflow port of
+`example/snakemake_wf/Snakefile` (same scripts, inputs, and 42 published files), run locally with
+Nextflow 26.04.6 + `nf-prov@1.7.0`, and both crates uploaded in `--dry-run`.
+
+**The defects reproduce, and the picture is worse than §17.1 suggested:**
+
+| | Snakemake | Nextflow |
+|---|---|---|
+| objects | 53 (36 ENTRY, 17 STEP) | 113 (54 ENTRY, **59** STEP — 42 of them `publish`) |
+| datasets | 36 | 45 |
+| files wrongly reported `MISSING` | 0 | **9** (all present on disk) |
+| steps with any provenance link | all real ones | **0 of 59** |
+| total edges in the plan | many | **4** (only the `main.nf` → script spine) |
+
+So on a crate we produced ourselves, from a workflow we control, **the provenance graph is empty**.
+That is the tool's whole purpose, so Nextflow crates are not usable until Phase 6 lands.
+
+**A lead tested and rejected.** `nf-prov` emits *"Could not identify process definition … resulting
+RO-Crate may be invalid (hint: define each process in a separate module script)"*. Splitting all
+four processes into `modules/*.nf` silences the warning but leaves the result **identical** (still
+0/59 linked, same 9 missing). Worth recording so nobody re-spends the time.
+
+#### Both §17.3 questions are now answered — by measurement, not by asking
+
+1. **The absolute `file:///…` ids are not a CI artifact.** Run locally, they contain the
+   *developer's own* path (`file:///home/araderma/Documents/…`). This is systematic `nf-prov`
+   behaviour for inputs staged from **outside the work directory** — so defects 1 and 2 will not
+   dissolve upstream, and the shared path-resolution work in §17.4 is **required**, not optional.
+2. **`publish` actions are load-bearing, not bookkeeping.** §17.2 guessed they were plumbing worth
+   dropping. **That was wrong.** A task's `result` points at a `#task/<hash>/<leaf>` `CreativeWork`
+   carrying *only* the leaf name — and five distinct files here are called `mesh.msh`. The **only**
+   thing mapping a task output to its published path is the matching `publish` action
+   (`object: #task/<hash>/mesh.msh` → `result: results/mesh_3/mesh.msh`). Measured: that bridge
+   covers **all 42 task outputs with none unresolved**. Discarding `publish` actions would make
+   outputs unresolvable in principle.
+
+   Consequence for the design: resolving a Nextflow output is a **two-hop** traversal
+   (`task.result` → `#task/X/f` → the `publish` action whose `object` is `#task/X/f` → its
+   `result`), structurally unlike Snakemake's single `FormalParameter` hop. The `publish` actions
+   should be **consumed as an alias table and then not uploaded as steps**, which would also remove
+   42 of the 59 spurious `EXPERIMENTAL_STEP`s.
+
+   > **Superseded by §17.8.** The alias *mapping* is still how a task output is resolved, but
+   > dropping the `publish` steps is withdrawn: an intermediate that is never published exists only
+   > in `work/`, so the step is mirrored in openBIS instead. The 42 steps stay — as genuine
+   > work→published edges rather than self-cycles.
+
+   Still worth confirming with the producers: whether this two-hop shape is guaranteed by the
+   `wrroc` profile or incidental to `nf-prov` 1.7.0.
+
+**Also observed (not an uploader concern, but a footgun):** `nf-prov` **overwrites
+`nextflow.config`** in place with the resolved configuration — comments stripped, generated keys
+added. That is why the reference crate's config looks machine-generated. Documented in
+`example/nextflow_wf/readme.md`; it clobbers the committed file on every run.
+
+#### Can the absolute paths be configured away? No for ≤ 1.7.0; yes via file params as of nf-prov 1.8.0
+
+> **Update (2026-10-16): resolved for inputs, on the producer side.** The "No" below held for the
+> nf-prov versions in use at the time (≤ 1.7.0). **nf-prov 1.8.0** (released 2026-10-12, needs
+> Nextflow ≥ 26.10.0) adds the missing mechanism: a Nextflow `param` whose value is a single local
+> **file** is recognised, the file is **copied into the crate**, and it is given a *relative* `@id`
+> of `<paramName>/<basename>` (`WrrocRenderer` param loop → `copyParamFile` →
+> `getParamFileId`). Declaring the param `format: file-path` in a `nextflow_schema.json` next to
+> `main.nf` makes the classification reliable. So routing every input through a file param keeps the
+> absolute launch path out of the crate entirely — verified on `example/nextflow_wf`: the 9 inputs
+> come out as `meshing_script/meshing.py`, `mesh1_input/input.yaml`, … and the uploader links
+> **17/17** real steps with **0** files `MISSING` (was 0/59 and 9). **Verified end-to-end against
+> live openBIS on 2026-10-16** — `--dry-run` and a real upload both succeeded, full provenance chain
+> intact, with no Nextflow-specific uploader code. The `PathNormalizer` analysis
+> below still explains *why* ≤ 1.7.0 behaved as it did, and still applies to any input that does
+> **not** go through a file param. Trade-off: the file is copied, so its bytes now exist twice (once
+> at source, once under `<param>/`) — relevant to §17.9. The longest-suffix resolver below is
+> therefore **not needed for inputs** anymore; keep it in reserve only for `#task/<hash>` → `work/`
+> intermediates a workflow does not publish.
+
+Checked the `nf-prov` docs, its issue tracker, and the source. **There is no option** (in ≤ 1.7.0),
+and the behaviour is not even `nf-prov`'s — it is Nextflow core's `nextflow.util.PathNormalizer`,
+which `WrrocRenderer` uses via `@Delegate`. Its rule, in order:
+
+1. path under `workDir` → prefix replaced with `work` → **relative**
+2. path under `projectDir` **and** the pipeline has a resolvable git repository → a **source-control
+   URL**
+3. path starts with `/` → prepend `file://` → **absolute URI** ← our inputs land here
+4. otherwise → unchanged
+
+Published *outputs* take a different path entirely: `nf-prov` relativizes them itself against the
+crate directory (`crateDir.relativize(target)`), which is why `results/mesh_3/mesh.msh` comes out
+relative while `scripts/meshing.py` comes out absolute. Two separate code paths, only one of which
+is crate-aware.
+
+The documented `prov.formats.wrroc` options are `agent.*`, `organization.*`, `license`,
+`publisher`, `file`, `overwrite` — **none concern paths**.
+
+**Tested and rejected:** setting `outputDir = "$launchDir"` (on the theory that paths under
+`outputDir` get relativized). No effect — 9 ids still absolute. `PathNormalizer` never consults
+`outputDir`.
+
+**The one real lever, and it is only partial.** Branch 2 above is what the run-time warning
+*"Could not determine pipeline repository URL … launch the pipeline with canonical URL (e.g.
+`nextflow run nextflow-io/hello`)"* refers to. Launching via a canonical repo URL makes
+`projectDir` paths resolve to repository source URLs instead of local `file://` ones. That would
+shorten the ids, drop the machine-specific prefix, and make them stable across machines — but they
+are **still not crate-relative**, so the uploader still cannot resolve them to bytes in the archive.
+It arguably makes defect 1 *more honest* (the file genuinely is not in the crate; it is referenced
+remotely) without making it go away.
+
+**Consequence: path resolution cannot be delegated upstream.** The uploader must resolve a
+non-crate-relative `@id` itself — handling `file://` and potentially `https://` repo URLs — by
+falling back to locating the declared `name` within the crate. Related open upstream issue:
+[nf-prov#41](https://github.com/nextflow-io/nf-prov/issues/41), "WRROC has invalid hasParts for some
+nf-core pipelines", whose symptom (entities referenced but absent from the payload) is our defect 1.
+
+#### How to cut the absolute paths down — longest-suffix match, prototyped and verified
+
+Since the producer's root cannot be configured away (above) and **is not recorded anywhere in the
+crate** — it appears only inside the absolute `@id`s themselves — do not try to reconstruct it.
+Match each id against **what the archive actually contains**, longest path suffix first:
+
+```
+file:///home/araderma/…/nextflow_wf/inputs/mesh_1/input.yaml
+  try  home/araderma/…/inputs/mesh_1/input.yaml   not in archive
+  …
+  try  inputs/mesh_1/input.yaml                   ✓ in archive  → use this
+```
+
+No knowledge of the producer's filesystem is needed, and it self-validates: if nothing matches, the
+file genuinely is not in the crate, so `MISSING_FILE` is then *honest*.
+
+**The suffix must be a path, not the basename.** An earlier draft said "fall back to
+locating the declared `name`" — too weak: `name` is only the leaf, and **45 of the 54 File entities
+in the example crate have a basename shared with at least one other file** (five `input.yaml`, five
+`mesh.msh`, …). Basename matching would mis-resolve most of them.
+
+**Prototyped against `example/nextflow_wf`'s crate** (2026-10-06), combining this with the
+`publish`-as-alias-table reading:
+
+| | today | with the design |
+|---|---|---|
+| File `@id`s resolved to archive paths | 45 / 54 | **54 / 54** |
+| steps uploaded | 59 (42 of them `publish`) | **17** |
+| edges in the plan | 4 | **139** |
+| steps with links | 0 / 59 | **17 / 17** |
+
+and the chain links end to end, e.g. for `mesh_1`:
+
+```
+inputs/mesh_1/input.yaml + scripts/meshing.py
+  → GenerateMesh  → mesh_1/output_mesh.yaml, mesh_1/mesh.msh
+  → RunSimulation → mesh_1/output_sim.yaml, mesh_1/sim.xdmf
+  → PostProcessing→ mesh_1/output_post.yaml
+  → ConvergencePlot (all five) → convergence_plot.png
+```
+
+`mesh.msh` is `GenerateMesh`'s output *and* `RunSimulation`'s input — the one ENTRY, two roles
+property that §7 exists to preserve, now holding for a Nextflow crate too.
+
+*Caveat to handle in implementation:* longest-suffix matching is ambiguous in principle if two
+archive paths share a suffix. In practice published outputs are already crate-relative and never
+need resolving — only the workflow-external inputs (`scripts/`, `inputs/`) do. Resolve
+deterministically (longest match; raise on a genuine tie) rather than silently picking one.
+
+### 17.4 The shape of the fix — a producer/dialect seam
+
+Designed for a **third workflow tool** arriving later, which is the real constraint. Two
+measurements drive the structure:
+
+**(a) The blast radius is one module.** `crate/model.py` (`Crate` / `FileEntity` / `Step`) is
+already producer-neutral and needs **no change** — so neither do `plan/`, `mapping.py`,
+`executor.py` or `backend/`. That is the §2 plan/execute split paying off. Even the Snakefile→script
+spine (§6) already works unmodified on `main.nf`; it is the 4 edges the Nextflow crate produces
+today.
+
+**(b) Most of the work is generic, not Nextflow-specific.** Three fixes must live in *shared* code,
+or tool #3 pays for them again:
+
+| Shared fix | Why it is not dialect-specific | Status |
+|---|---|---|
+| **Longest path-suffix `@id` → archive path** (§17.3) | a crate-relative id is just the degenerate case (exact match). Verified 54/54 | open — needs the dialect seam |
+| **Widened timestamp *input* parsing** | ISO-8601 is the likely shape for any future tool; also closes §12 point 1's input side | ✅ done (§17.10) |
+| **Cycle check in `check_integrity()`** | §2 advertises link integrity as *assertable*; cycles are a hole in it regardless of producer | ✅ done (§17.10) |
+
+The two ✅ rows were done **first and on their own** (§17.10), before any dialect work: both are
+improvements to shared code that stand without Nextflow, so landing them separately keeps the
+dialect commit about dialects.
+
+The "upload only files in `hasPart` ∪ involved in a real `CreateAction`" rule is likewise generic.
+
+#### What is left is two variation points
+
+Everything producer-specific reduces to: *which actions are computation steps*, and *how a
+reference resolves to a file*. So mirror the `backend/` Protocol pattern the repo already uses:
+
+```python
+# crate/dialects/base.py
+class CrateDialect(Protocol):
+    name: str
+    def matches(self, graph) -> bool: ...                  # structural detection, see below
+    def prepare(self, graph) -> None: ...                  # build alias tables (Nextflow: publish)
+    def classify(self, action) -> ActionKind: ...           # COMPUTATION | PLUMBING | RUN_WRAPPER
+    def resolve_reference(self, ref_id) -> str | None: ...  # -> a File @id
+```
+
+`crate/parser.py` becomes a generic driver holding no producer knowledge:
+
+```python
+for action in create_actions:
+    if dialect.classify(action) is not ActionKind.COMPUTATION:
+        continue
+    inputs  = [dialect.resolve_reference(r) for r in refs(action["object"])]
+    outputs = [dialect.resolve_reference(r) for r in refs(action["result"])]
+```
+
+Tool names stay inside `crate/dialects/*.py`, so the existing genericity test on the parser source
+keeps holding.
+
+#### Detect by shape, not by tool name or profile version
+
+The obvious detector — the `conformsTo` profile version — **is not safe**, and we have the
+counter-example in hand. Both Snakemake crates declare `provenance/0.5`, yet:
+
+| | Fenics fixture (plugin `v1.2.6`) | `example_wf` (plugin `2.0.4`) |
+|---|---|---|
+| `FormalParameter` → file | `workExample: {"@id": …}` | **`name` only** — `workExample` dropped |
+| other fields | — | gained `conformsTo` (bioschemas), `input`, `valueRequired` |
+
+So the *same producer at the same declared profile* changed shape between versions. Detect instead
+on **what `object`/`result` actually point at** — `FormalParameter` entities, or `File`s directly —
+which is precisely the thing the parser cares about. A third tool is then classified by its shape
+and, if it reuses either known shape, **works with no new code**. Keep `encodingFormat:
+application/nextflow` and the profile version as tie-breakers only.
+
+Two consequences worth recording:
+
+- Today's tolerance of both Snakemake shapes is **accidental** — `_param_path` happens to fall back
+  from `workExample` to `name`. We are relying on `name` coincidentally being the crate-relative
+  path, when schema.org defines it as a human-readable label. If a future version emits only the
+  leaf (`input.yaml`), resolution breaks *silently and wrongly* — five files here share that leaf.
+  **Upstream ask:** restore `workExample`, or guarantee `name` is the crate-relative path.
+- **No crate records which plugin version produced it** (only the workflow's own software stack), so
+  the shape cannot be looked up — another reason detection must be structural.
+
+#### File-by-file
+
+| File | Change |
+|---|---|
+| `crate/dialects/base.py` | **new** — `CrateDialect` Protocol + `ActionKind` |
+| `crate/dialects/formal_parameter.py` | **new** — the Snakemake shape; tolerant of `workExample` *and* `name`, deliberately not accidentally |
+| `crate/dialects/aliased.py` | **new** — the Nextflow shape: `#task/<hash>/<leaf>` → `work/<h[:2]>/<h[2:]>/<leaf>` resolution, and the `publish` alias table used to pair a work copy with its published twin (§17.8 — the `publish` actions are *mirrored as steps*, not dropped) |
+| `crate/dialects/__init__.py` | **new** — registry + shape detection |
+| `crate/parser.py` | **rewritten inner loop** as the generic driver; producer logic moves out |
+| `crate/resolve.py` | **not built** — superseded. nf-prov 1.8.0 file params give inputs relative `@id`s (§17.3 update), so no longest-suffix resolution is needed for the in-scope crates; revisit only if `#task/<hash>` → `work/` intermediates must be resolved |
+| `util/timestamps.py` | widen input parsing; apply §17.7's empty-timestamp decision |
+| `plan/spec.py` | add the cycle check to `check_integrity()` |
+| `crate/model.py`, `plan/*`, `mapping.py`, `executor.py`, `backend/` | **untouched** |
+
+
+### 17.5 Testing
+
+`tests/test_data/nextflow_wf_rocrate.zip` is **generated from `example/nextflow_wf/` by
+`build_fixtures.py`**, the same way the Snakemake fixture is (§14.4) — so the finding stays
+reproducible *and* re-cuttable when `nf-prov` changes. It reproduces the §17.3 measurement exactly
+(113 objects, 59 steps, 9 files wrongly reported missing), which makes it the regression target for
+this phase. **No test asserts on it yet, deliberately**: today they would pin in the broken
+behaviour. Tests arrive with the code that fixes each item.
+
+**The structure is the point, not the count.** Modularity is only proven if the
+producer-independent assertions are **parametrised over every fixture** rather than written once per
+crate. A shared set — expressed in producer-neutral terms, since the two crates name their rules
+differently (`create_mesh` vs `GenerateMesh`) — should hold for all of them:
+
+- the mesh file is **one** ENTRY that is one step's child *and* the next step's parent (the §7
+  property, and the original bug from HANDOVER §5);
+- **no file declared in the crate is reported `MISSING` while present in the archive**;
+- every object's `collection` is the sanitised `--collection` value;
+- the plan passes `check_integrity()`, now including the cycle check.
+
+Adding tool #3 should then mean adding a fixture to that parametrisation and *nothing else* — if it
+needs its own copies of these assertions, the seam is in the wrong place.
+
+Dialect-specific behaviour gets its own unit tests: shape detection (including that both Snakemake
+`FormalParameter` variants in §17.4 are recognised), the `publish` alias table, and longest-suffix
+resolution with a deliberate tie to confirm it raises rather than guesses.
+
+A plan-level property test — no object is its own parent *and* child — belongs with
+`check_integrity()` in `tests/test_integrity.py`, not against a fixture.
+
+### 17.6 Process, per `CLAUDE.md`
+
+(a) Implement on its own branch (the measurement above is on `nextflow-crate-compat`).
+(b) Before declaring it done, **spawn a "Lead reviewer" subagent using Sonnet** per `reviewers.md`.
+(c) Apply the review's corrections.
+(d) **`pytest` must pass** before the commit.
+(e) Commit after (b)–(d), one commit per self-contained step above.
+
+Until this phase lands, the honest scope in `README.md` and `CLAUDE.md` is **crates from
+`snakemake-report-plugin-metadata4ing`**; §1's tool-agnosticism is a design *aim*, verified for one
+producer only.
+
+### 17.7 Decisions and open questions for Phase 6
+
+**Decided — steps with no timestamps (2026-10-07).** 58 of the 59 Nextflow actions declare no
+`startTime`/`endTime` at all (only the top-level run action does). `start_date` / `end_date` are
+**not mandatory** on `EXPERIMENTAL_STEP`, so leave them **empty** — do not fabricate, inherit or
+interpolate a value.
+
+*Implemented 2026-10-08 (§17.10), still needs live confirmation:* "empty" now means **omit the
+property**, not send `""`. The old `mapping.step_properties` wrote
+`timestamps.localize_berlin(t) or (t or "")` — an empty string when unparseable, or worse the raw
+unparsed string — and openBIS is likely to reject either for a `TIMESTAMP` field (the same class of
+problem as the BOOLEAN properties in §5a, and equally invisible to the offline fake backend). It now
+writes the property only when the value parses. Absent is the only honest representation of
+"unknown", but **the claim that openBIS rejects `""` is still unverified** — it is an inference from
+§5a, not an observation, so confirm on `playground` when Phase 6 uploads a Nextflow crate for real.
+
+**Open — what to do with Nextflow's top-level run action.** `"Nextflow workflow run <uuid>"` has
+both `object` (the params and workflow-external inputs) and `result` (the published outputs), so
+unlike Snakemake's `benchmark` wrapper it is **not** caught by the existing
+`is_synthetic = not inputs and not outputs` rule. Left as-is it uploads as an ordinary
+`EXPERIMENTAL_STEP` and duplicates every link in the graph. Three options:
+
+1. **Classify it `RUN_WRAPPER` and drop it** — cleanest graph, but discards the only action in the
+   crate that carries real timestamps.
+2. **Keep it, stripped of links** — a standalone run-timing anchor, exactly how §4 treats
+   Snakemake's synthetic `benchmark` step. Consistent precedent, one extra object, no duplicate
+   edges.
+3. **Keep it with links** — status quo; rejected, it duplicates the whole graph.
+
+Option 2 looks like the closest fit to existing behaviour, but **this is undecided** — do not pick
+it during implementation without confirming. Note the two producers' wrappers differ in kind: the
+Snakemake one is a *synthetic* wrapper with no declared I/O, whereas the Nextflow one genuinely
+declares the run's overall inputs and outputs, so "treat them the same" is an argument to examine
+rather than assume.
+
+### 17.8 Decision reversed — `publish` is mirrored as a step, and `work/` is payload
+
+**Decided (2026-10-08): keep every file the crate references, including task-directory
+intermediates, and represent each `publish` action as a step in openBIS.** This **reverses**
+§17.4's recommendation that `publish` actions be consumed as an alias table and dropped.
+
+The motivation is not cosmetic: a workflow is not obliged to `publishDir` everything it produces,
+and an intermediate that is never published exists **only** in `work/`. Treating `publish` as an
+alias and `work/` as scratch silently discards exactly those files.
+
+**It is implementable — the placeholders resolve to real bytes.** A task output is referenced as
+`#task/<hash>/<leaf>`, and Nextflow stores it at `work/<hash[:2]>/<hash[2:]>/<leaf>`:
+
+```
+#task/a512f2c2ae0eca3f0ca792b5c88b4486/output_mesh.yaml
+  -> work/a5/12f2c2ae0eca3f0ca792b5c88b4486/output_mesh.yaml   (77 bytes)
+```
+
+Verified **42/42** on `example/nextflow_wf`, and 42/42 again from inside the committed fixture — so
+the mapping is a plain derivation, not a lookup needing the publish table. `work/` is therefore
+**payload, not scratch**: `build_fixtures.py` includes it (fixture 37 kB → 121 kB, 256 entries) and
+excludes only genuine engine state (`.nextflow/`, logs, `__pycache__`).
+
+#### The duplication this creates, measured
+
+In this example **every task output is also published**, and the two copies are **byte-identical in
+all 42 cases** (`publishDir mode: 'copy'`). So mirroring `publish` means two ENTRYs per published
+file, and uploading both datasets would **store every published byte twice**.
+
+Worth separating what is actually in `work/` — 200 files, of which only 42 are declared task
+outputs:
+
+| In `work/` | Count | Is it new content? |
+|---|---|---|
+| declared task outputs (`#task/…`) | 42 | no — byte-identical to their published twin *in this example* |
+| staged inputs (scripts, inputs, upstream outputs re-staged per task) | ~46 | no — copies of files already uploaded |
+| engine machinery (`.command.sh`, `.exitcode`, …) | 112 | not referenced by the crate at all |
+
+So in *this* workflow, uploading `work/` adds **no new content** — every file there is machinery or
+a duplicate. The motivating case (an intermediate that exists only in `work/`) **cannot be
+demonstrated by the current example**, because every process carries `publishDir`.
+
+#### Two things to settle before implementing
+
+1. **Dataset attachment policy.** Mirroring `publish` needs both ENTRYs to exist, so the step has a
+   parent and a child — that part is unavoidable. Whether both get a **dataset** is a separate
+   choice, and the planner already computes SHA-256, so it can tell:
+   - *(a)* attach both — faithful, doubles stored bytes for every published file;
+   - *(b)* attach the dataset to the **published** ENTRY only; the work ENTRY records its sha256 and
+     a "same content as …" note in `$document`. Provenance is fully mirrored, bytes stored once,
+     and a genuinely *unpublished* intermediate still gets its own dataset because it has no twin.
+     **(b) looks right**, and costs nothing extra since the hash is already computed — but it is a
+     policy call, not a technical one.
+2. **The example should grow an unpublished intermediate.** Otherwise the feature's whole purpose is
+   untested: drop `publishDir` from one process (or make it selective) so at least one task output
+   lives only in `work/`. Without that, no fixture exercises the case and a regression would pass
+   unnoticed.
+
+**Consequence for §17.4's scope table.** "Consume `publish` actions as aliases, do not upload them
+as steps" is withdrawn. The replacement: resolve `#task/<hash>/<leaf>` to its work-directory path,
+upload it as an ENTRY, and emit the `publish` action as an `EXPERIMENTAL_STEP` whose parent is the
+work copy and whose child is the published copy. The self-cycle in §17.1 defect 3 then disappears
+on its own — the two sides become genuinely different objects — but **the cycle check is still worth
+adding**, since §17.4 lists it as a hole in a guarantee §2 advertises regardless of producer.
+
+### 17.9 Open — store the bytes once, reference them from both objects
+
+**Wanted (requested 2026-10-08): avoid uploading the same bytes twice.** §17.8 mirrors each
+`publish` action as a step between a work-dir ENTRY and a published ENTRY, and in the common case
+those two are the same file. Nextflow itself does not duplicate them — `publishDir`'s **default
+mode is `symlink`** (our `example/nextflow_wf/main.nf` opts into `mode: 'copy'`, which is why the
+copies are separate inodes there). The aim is the openBIS analogue of that link.
+
+#### What pybis structurally allows
+
+Read off the installed `pybis` (3 kinds, and the relation cardinalities) — **not yet verified
+against a live instance**, see the caveat below:
+
+| Mechanism | Shape | Upload count |
+|---|---|---|
+| **(a) one dataset, link the objects** | bytes attached to the **published** ENTRY only; the work ENTRY is an object with no dataset, joined by the `publish` step's parent/child edge | **1** |
+| **(b) `CONTAINER` datasets** | upload once as `PHYSICAL`; give each ENTRY a `CONTAINER` dataset that lists that physical dataset as a *component*. `DataSet.containers` is **plural and multi-valued**, so one physical dataset may sit in several containers | **1** |
+| **(c) `LINK` dataset** | the work ENTRY gets a `LINK` dataset pointing at external content | **1**, but needs a `linked_dataset_fileservice_url` the instance probably does not run |
+| **(d) two `PHYSICAL` datasets** | today's behaviour if both ENTRYs simply get datasets | **2** — what we are trying to avoid |
+
+A dataset's `sample` is **singular**, so the one thing that is *not* possible is attaching a single
+dataset directly to two objects. (b) is the closest analogue of a filesystem link: the bytes exist
+once and two objects reference them.
+
+#### Caveat — this must be checked live before being designed around
+
+Every one of the above is read from the client library, not from a running instance. §5a is the
+standing warning here: the offline fake backend could not model upper-cased codes, project-level
+sample identifiers, `$name` as the step title, BOOLEAN properties rejecting `"false"`, or the
+TIMESTAMP format — all of which only surfaced on the first real upload. Dataset-container
+semantics are exactly the kind of thing that will behave differently than the API surface suggests.
+
+**Recommended sequencing.** Implement **(a)** first — it needs no openBIS feature beyond what
+Phase 2 already exercises, stores the bytes once, and keeps the provenance complete. Then try
+**(b)** against `playground` as a separate, reversible step; if containers behave, the work ENTRY
+gains a browsable dataset without a second upload. Do not block Phase 6 on (b).
+
+Two details to settle alongside it:
+
+- **When are two files "the same"?** The planner already computes SHA-256 for every file, so the
+  published/work pair can be compared by content rather than assumed identical from the `publish`
+  action alone. That matters because `publishDir mode: 'copy'` guarantees identical bytes but a
+  workflow could in principle publish something transformed.
+- **Which ENTRY owns the bytes?** The *published* one is the better default: it is the path a user
+  recognises, and it survives if the work directory is cleaned.
+
+> **Reminder requested.** The owner asked to be reminded of this when Phase 6 reaches dataset
+> attachment. It is also recorded in the session memory so it survives across sessions.
+
+### 17.10 Done — the two shared fixes (2026-10-08)
+
+Landed before any dialect work, because neither needs Nextflow to be worth having: both are
+corrections to shared code that the Snakemake path benefits from today. 86 tests pass, 0 xfail.
+
+**1. Cycle check in `UploadPlan.check_integrity()`** (`plan/spec.py`). §2 advertises link integrity
+as an *assertable property*, and cycles were the remaining hole in it. Two private helpers:
+
+- `_edges()` folds both link directions into one parent→child adjacency. Links are authored on one
+  side only (§7), so an object's `parents` are edges *into* it and its `children` edges *out of* it.
+- `_find_cycle()` is an **iterative** DFS with three-state colouring (unvisited/active/done) that
+  returns the offending path, so the error names the loop. Iterative deliberately: a plan can hold
+  thousands of objects and a deep provenance chain would risk the recursion limit.
+
+The distinction that matters is *active path* vs. merely *seen*. A diamond (`A→B`, `A→C`, `B→D`,
+`C→D`) visits `D` twice and is **not** a cycle; a test pins that, because the naive "have I seen
+this node" version would reject every legitimate fan-in — and fan-in is the normal shape here (one
+file consumed by several steps). Six tests in `tests/test_integrity.py`: self-loop, the §17.1
+defect-3 shape (an object listed as both parent *and* child of one step), a 3-node cycle, a cycle
+spanning both link directions, the diamond negative case, and that the message names the loop.
+
+**2. Widened timestamp input parsing** (`util/timestamps.py`, `mapping.py`). `parse_naive` /
+`localize_berlin` became `parse` / `to_openbis`, built on `datetime.fromisoformat`, which on the
+supported Python covers every shape measured: `T` or space separator, `Z` or `±HH:MM`, and
+fractional seconds of any length (the Nextflow reporter emits nine digits). The semantic rule:
+
+- **naive** → *assumed* Berlin (unchanged, §12 point 1),
+- **aware** → *converted* to Berlin, **preserving the instant**.
+
+Reinterpreting an aware value's wall-clock reading as local would shift it by the offset — two hours
+wrong for the `+00:00` the Snakemake reporter emits, and wrong *silently*, since the result is a
+perfectly well-formed timestamp. `test_aware_timestamp_is_converted_not_reinterpreted` pins the
+instant (`2026-09-28T10:56:31.406+00:00` → `2026-09-28 12:56:31 +0200`) and a companion pins the
+winter case, so a `CET`/`CEST` mix-up cannot pass.
+
+Unparseable or absent now yields `None`, and `mapping.step_properties` **omits** the property rather
+than writing `""` (§17.7).
+
+**Measured before/after**, on both committed fixtures:
+
+| Fixture | steps | valid `start_date` | omitted | blank `""` |
+|---|---|---|---|---|
+| `snakemake_wf_rocrate.zip` | 17 | **17** (was 0) | 0 | 0 |
+| `nextflow_wf_rocrate.zip` | 59 | 1 | 58 | **0** (was 58) |
+
+Snakemake going 0→17 is the §14.2 defect closed. Nextflow's 58 timestamp-less steps now omit the
+property instead of blanking it; its single valid one is the top-level run action, which is exactly
+the object §17.7 is still undecided about.
+
+The `strict` xfail `test_planner.py::test_step_timestamps_reach_openbis_format` turned into an
+unexpected pass — the marker working as intended — and was flipped to an ordinary assertion.

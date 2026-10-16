@@ -4,6 +4,7 @@ import pathlib
 import typing
 
 import pytest
+import rdflib
 
 from rocrate2openbis.crate import parser, reader
 
@@ -13,6 +14,8 @@ def test_open_crate_from_zip(crate_zip: pathlib.Path) -> None:
         assert raw.profile == "provenance-run-crate-0.5"
         assert (raw.root / "ro-crate-metadata.json").is_file()
         assert isinstance(raw.graph, list) and raw.graph
+        # The RDF form is what the parser queries (§15); it is always attached and non-empty.
+        assert isinstance(raw.rdf, rdflib.Graph) and len(raw.rdf) > 0
 
 
 def test_open_crate_from_directory(crate_dir: pathlib.Path) -> None:

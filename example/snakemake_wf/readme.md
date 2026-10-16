@@ -3,6 +3,9 @@
 A dummy convergence study — five mesh configurations, each meshed → simulated → post-processed,
 then one convergence plot — used to exercise the full **run → RO-Crate → openBIS** chain.
 
+Same as [`../nextflow_wf/`](../nextflow_wf/readme.md) with 
+**Snakemake**
+
 ### requirements
 
 ```

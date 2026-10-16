@@ -89,7 +89,9 @@ Consequences that everything else depends on:
 - **`pybis` is imported only inside `backend/pybis_backend.py`.** Keep it that way so the suite
   runs with no server and no credentials. Tests use `backend/fake_backend.py`.
 - Link integrity is an assertable property: `check_integrity()` raises on any dangling
-  parent/child or duplicate code. This is what structurally kills the old prototype's bug.
+  parent/child, duplicate code, or **provenance cycle** (§17.10). This is what structurally kills
+  the old prototype's bug. The cycle check tracks the DFS's *active path*, not merely nodes seen —
+  a diamond (one file consumed by two steps that feed one more) is normal here and must pass.
 
 **Two swappable seams** isolate the volatile parts:
 - **`mapping.py`** is the *only* module that names openBIS object types and properties. Today:
@@ -125,10 +127,11 @@ re-measured against the current `snakemake-report-plugin-rocrate` on 2026-10-08
   (§16.1); its `FormalParameter`s are workflow *parameter declarations* and are not referenced by
   actions.
 - **Per-step timestamps are ISO-8601 with an offset** (`2026-09-28T10:56:31.406+00:00`).
-  `util/timestamps.localize_berlin` cannot parse that yet, so `start_date`/`end_date` are currently
-  wrong — a known defect with a `strict` xfail pinning it (§14.2, fixed in Phase 6). These values
-  already carry a timezone, so they must be *converted*, not reinterpreted as Berlin local time.
-  Never compute a duration (there is deliberately no `Step.duration`).
+  `util/timestamps.to_openbis` handles this (and `Z`, and nanosecond fractions): a **naive** value is
+  *assumed* Berlin, an **aware** one is *converted* to Berlin **preserving the instant** — never
+  reinterpreted as if its wall-clock reading were local, which would be silently two hours wrong for
+  the `+00:00` the reporter emits (§17.10). Unparseable or absent → the property is **omitted**, not
+  written as `""` (§17.7). Never compute a duration (there is deliberately no `Step.duration`).
   *(The old reporter's inverted `endTime` < `startTime` bug is **fixed upstream** — 0 of 17 steps
   inverted. §12 point 5 is retained as the record of why no warning exists.)*
 - The parser source must never hardcode producer- or artifact-specific names — a test enforces it.
@@ -167,12 +170,17 @@ re-measured against the current `snakemake-report-plugin-rocrate` on 2026-10-08
 - The suite is **fully offline** — no pybis, no server, no credentials. This holds because `pybis`
   is imported only inside `backend/pybis_backend.py` (Phase 2); keep it that way.
 - Test data is **generated from the example workflows in this repository**, never downloaded or
-  cut from a crate that lives on one machine. `tests/test_data/snakemake_wf_rocrate.zip` comes from
-  `example/snakemake_wf/`; regenerate every fixture with
-  `python tests/test_data/build_fixtures.py` (needs `snakemake-env` + the reporter plugin — see
-  that example's `readme.md`). The workflow's outputs are dummy files, so no trimming is needed.
+  cut from a crate that lives on one machine:
+  `snakemake_wf_rocrate.zip` ← `example/snakemake_wf/`, `nextflow_wf_rocrate.zip` ←
+  `example/nextflow_wf/`. Regenerate with `python tests/test_data/build_fixtures.py`
+  (`--only <name>`, or `--skip-run` to re-cut from output already on disk); prerequisites are in
+  each example's `readme.md`. Outputs are dummy files, so no trimming is needed.
   **Keep this property**: when a reporter plugin changes, fixtures are re-cut by running the
-  script, which is what made the §14 plugin move cheap to diagnose. See
+  script, which is what made the §14 plugin move cheap to diagnose.
+- **The Nextflow fixture is asserted on** by `tests/test_nextflow.py` — since **nf-prov 1.8.0**
+  (inputs routed through file params; §17.3) the uploader reads it end-to-end: all 17 real steps
+  linked, 0 files missing, where under `nf-prov` ≤ 1.7.0 it was 0 of 59 linked and 9 missing.
+  **Verified end-to-end against live openBIS 2026-10-16** (dry-run + real upload). See
   `tests/test_data/README.md`.
 - `tests/conftest.py`'s `crate_dir` fixture extracts the fixture zip into a directory, for tests
   that need to mutate a file on disk (e.g. delete one to exercise the missing-file policy).

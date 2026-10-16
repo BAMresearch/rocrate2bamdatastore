@@ -21,16 +21,27 @@ fenics-aggregate-rocrate/
 # Reference-only clone (do not modify / commit)
 NFDI4IngModelValidationPlatform/
 
-# Snakemake's own state/cache directory — always generated, never source.
+# Workflow engines' own state/cache directories — always generated, never source.
 .snakemake/
+.nextflow/
+.nextflow.log*
 
-# Output of running the example workflow (example/snakemake_wf/readme.md). The crate's filename
-# is user-chosen (--report-rocrate-filename), so naming the generated paths is unreliable.
-# Allowlist the sources instead and ignore everything else — that covers results/, .snakemake/
-# and whatever the crate was called. A new *source* file here needs a `!` line below.
+# Output of running the example workflows (example/*/readme.md). Their *sources* are committed;
+# everything the chains produce is not. Both reporters let the user choose the output name
+# (--report-rocrate-filename / --outdir), so naming the generated paths is unreliable — allowlist
+# the sources instead and ignore everything else. A new *source* file needs a `!` line here.
 example/snakemake_wf/*
 !example/snakemake_wf/Snakefile
 !example/snakemake_wf/readme.md
 !example/snakemake_wf/scripts/
 !example/snakemake_wf/inputs/
 !example/snakemake_wf/envs/
+
+example/nextflow_wf/*
+!example/nextflow_wf/main.nf
+!example/nextflow_wf/nextflow.config
+!example/nextflow_wf/nextflow_schema.json
+!example/nextflow_wf/readme.md
+!example/nextflow_wf/scripts/
+!example/nextflow_wf/inputs/
+!example/nextflow_wf/envs/
