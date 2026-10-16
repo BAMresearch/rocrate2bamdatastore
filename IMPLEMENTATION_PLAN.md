@@ -1149,7 +1149,9 @@ added. That is why the reference crate's config looks machine-generated. Documen
 > `main.nf` makes the classification reliable. So routing every input through a file param keeps the
 > absolute launch path out of the crate entirely — verified on `example/nextflow_wf`: the 9 inputs
 > come out as `meshing_script/meshing.py`, `mesh1_input/input.yaml`, … and the uploader links
-> **17/17** real steps with **0** files `MISSING` (was 0/59 and 9). The `PathNormalizer` analysis
+> **17/17** real steps with **0** files `MISSING` (was 0/59 and 9). **Verified end-to-end against
+> live openBIS on 2026-10-16** — `--dry-run` and a real upload both succeeded, full provenance chain
+> intact, with no Nextflow-specific uploader code. The `PathNormalizer` analysis
 > below still explains *why* ≤ 1.7.0 behaved as it did, and still applies to any input that does
 > **not** go through a file param. Trade-off: the file is copied, so its bytes now exist twice (once
 > at source, once under `<param>/`) — relevant to §17.9. The longest-suffix resolver below is
