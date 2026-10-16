@@ -147,6 +147,8 @@ workflow {
     // mesh_1 … mesh_5 -> (name, its own input.yaml param), the Snakefile's {name}
     // wildcard. Each input.yaml is a distinct param, so each gets a distinct
     // `<param>/input.yaml` @id in the crate rather than colliding on basename.
+    // Only mesh_1..mesh_5 have an input param; a name in params.meshes outside that set has no
+    // file and would otherwise fail later with an opaque null-path error, so reject it here.
     def mesh_input = [
         mesh_1: file(params.mesh1_input), mesh_2: file(params.mesh2_input),
         mesh_3: file(params.mesh3_input), mesh_4: file(params.mesh4_input),
@@ -154,7 +156,10 @@ workflow {
     ]
     mesh_inputs = Channel
         .fromList(params.meshes.tokenize(','))
-        .map { name -> tuple(name, mesh_input[name]) }
+        .map { name ->
+            assert mesh_input.containsKey(name) : "params.meshes name '${name}' has no mesh*_input param"
+            tuple(name, mesh_input[name])
+        }
 
     GenerateMesh(mesh_inputs, meshing_script)
     RunSimulation(GenerateMesh.out.meshed, simulation_script)

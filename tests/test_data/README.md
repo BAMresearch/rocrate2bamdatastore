@@ -44,7 +44,8 @@ the packaging changed and re-running would be wasted work.
 
 Since **nf-prov 1.8.0** the uploader reads this crate end-to-end (`tests/test_nextflow.py`): inputs
 are routed through file params, so each is copied into the crate with a relative `@id` and resolves
-— **17/17** real steps linked, **0** files missing (was 0/59 and 9 under `nf-prov` ≤ 1.7.0). See
+— all **17** real steps linked (of the 59 actions; the other 42 are `publish` wrappers) and **0**
+files missing, where under `nf-prov` ≤ 1.7.0 it was 0 of 59 linked and 9 missing. See
 `IMPLEMENTATION_PLAN.md` §17.3 and `example/nextflow_wf/readme.md`. The fixture holds only the task
 `work/` dirs the crate actually references (stale dirs from earlier runs are pruned before zipping).
 

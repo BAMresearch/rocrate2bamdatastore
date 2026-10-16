@@ -177,9 +177,10 @@ re-measured against the current `snakemake-report-plugin-rocrate` on 2026-10-08
   each example's `readme.md`. Outputs are dummy files, so no trimming is needed.
   **Keep this property**: when a reporter plugin changes, fixtures are re-cut by running the
   script, which is what made the §14 plugin move cheap to diagnose.
-- **No test asserts on the Nextflow fixture yet** — the uploader does not handle those crates
-  correctly (0 of 59 steps linked; §17). It is committed as a Phase 6 regression target; asserting
-  on today's output would pin the broken behaviour in. See `tests/test_data/README.md`.
+- **The Nextflow fixture is asserted on** by `tests/test_nextflow.py` — since **nf-prov 1.8.0**
+  (inputs routed through file params; §17.3) the uploader reads it end-to-end: all 17 real steps
+  linked, 0 files missing, where under `nf-prov` ≤ 1.7.0 it was 0 of 59 linked and 9 missing. See
+  `tests/test_data/README.md`.
 - `tests/conftest.py`'s `crate_dir` fixture extracts the fixture zip into a directory, for tests
   that need to mutate a file on disk (e.g. delete one to exercise the missing-file policy).
 
