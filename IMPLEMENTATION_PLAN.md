@@ -918,7 +918,7 @@ This is the part that matters for §17.4's design. SPARQL subsumes the dialect's
 
 | Still needed | Why SPARQL cannot help |
 |---|---|
-| `file://` → archive path (§17.3) | a filesystem question, not a graph one. The absolute-path problem is unchanged |
+| `file://` → archive path (§17.3) | a filesystem question, not a graph one. **Resolved on the producer side** as of nf-prov 1.8.0 (§17.3): inputs routed through file params are copied into the crate with relative `@id`s, so no `file://` reaches the uploader. Longest-suffix resolution is now only *potentially* needed for `#task/<hash>` → `work/` intermediates |
 | **which actions are plumbing** | my query needed `FILTER NOT EXISTS { ?action sdo:name "publish" }` — a *name-based, tool-specific* heuristic, exactly what the dialect seam existed to contain |
 | timestamp format conversion | lexical, outside the query |
 | the run-wrapper decision (§17.7) | a policy choice |
@@ -1138,11 +1138,27 @@ four processes into `modules/*.nf` silences the warning but leaves the result **
 added. That is why the reference crate's config looks machine-generated. Documented in
 `example/nextflow_wf/readme.md`; it clobbers the committed file on every run.
 
-#### Can the absolute paths be configured away? No (checked 2026-10-06)
+#### Can the absolute paths be configured away? No for ≤ 1.7.0; yes via file params as of nf-prov 1.8.0
 
-Checked the `nf-prov` docs, its issue tracker, and the source. **There is no option**, and the
-behaviour is not even `nf-prov`'s — it is Nextflow core's `nextflow.util.PathNormalizer`, which
-`WrrocRenderer` uses via `@Delegate`. Its rule, in order:
+> **Update (2026-10-16): resolved for inputs, on the producer side.** The "No" below held for the
+> nf-prov versions in use at the time (≤ 1.7.0). **nf-prov 1.8.0** (released 2026-10-12, needs
+> Nextflow ≥ 26.10.0) adds the missing mechanism: a Nextflow `param` whose value is a single local
+> **file** is recognised, the file is **copied into the crate**, and it is given a *relative* `@id`
+> of `<paramName>/<basename>` (`WrrocRenderer` param loop → `copyParamFile` →
+> `getParamFileId`). Declaring the param `format: file-path` in a `nextflow_schema.json` next to
+> `main.nf` makes the classification reliable. So routing every input through a file param keeps the
+> absolute launch path out of the crate entirely — verified on `example/nextflow_wf`: the 9 inputs
+> come out as `meshing_script/meshing.py`, `mesh1_input/input.yaml`, … and the uploader links
+> **17/17** real steps with **0** files `MISSING` (was 0/59 and 9). The `PathNormalizer` analysis
+> below still explains *why* ≤ 1.7.0 behaved as it did, and still applies to any input that does
+> **not** go through a file param. Trade-off: the file is copied, so its bytes now exist twice (once
+> at source, once under `<param>/`) — relevant to §17.9. The longest-suffix resolver below is
+> therefore **not needed for inputs** anymore; keep it in reserve only for `#task/<hash>` → `work/`
+> intermediates a workflow does not publish.
+
+Checked the `nf-prov` docs, its issue tracker, and the source. **There is no option** (in ≤ 1.7.0),
+and the behaviour is not even `nf-prov`'s — it is Nextflow core's `nextflow.util.PathNormalizer`,
+which `WrrocRenderer` uses via `@Delegate`. Its rule, in order:
 
 1. path under `workDir` → prefix replaced with `work` → **relative**
 2. path under `projectDir` **and** the pipeline has a resolvable git repository → a **source-control
@@ -1315,7 +1331,7 @@ Two consequences worth recording:
 | `crate/dialects/aliased.py` | **new** — the Nextflow shape: `#task/<hash>/<leaf>` → `work/<h[:2]>/<h[2:]>/<leaf>` resolution, and the `publish` alias table used to pair a work copy with its published twin (§17.8 — the `publish` actions are *mirrored as steps*, not dropped) |
 | `crate/dialects/__init__.py` | **new** — registry + shape detection |
 | `crate/parser.py` | **rewritten inner loop** as the generic driver; producer logic moves out |
-| `crate/resolve.py` | **new** — shared longest-suffix `@id` → archive path |
+| `crate/resolve.py` | **not built** — superseded. nf-prov 1.8.0 file params give inputs relative `@id`s (§17.3 update), so no longest-suffix resolution is needed for the in-scope crates; revisit only if `#task/<hash>` → `work/` intermediates must be resolved |
 | `util/timestamps.py` | widen input parsing; apply §17.7's empty-timestamp decision |
 | `plan/spec.py` | add the cycle check to `check_integrity()` |
 | `crate/model.py`, `plan/*`, `mapping.py`, `executor.py`, `backend/` | **untouched** |

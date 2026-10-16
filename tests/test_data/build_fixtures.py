@@ -43,6 +43,12 @@ CRATE_METADATA = "ro-crate-metadata.json"
 #: ``work/<hash[:2]>/<hash[2:]>/<leaf>`` — verified 42/42 on this example. Those are the only copy
 #: of any intermediate a workflow does not ``publishDir``, so dropping ``work/`` would discard
 #: exactly the files §17.8 is about keeping.
+#:
+#: ``work/conda`` *is* scratch, though (handled in :func:`_is_scratch`): it is Nextflow's conda
+#: environment cache (``NXF_CONDA_CACHEDIR`` defaults to ``$workDir/conda``), a materialised env of
+#: hundreds of MB that no ``#task/<hash>`` reference ever points into. Where it lands depends only
+#: on the cache-dir setting, so a run that happens to cache inside ``work/`` must not bloat the
+#: fixture with it.
 SCRATCH_NAMES: typing.Final[frozenset[str]] = frozenset({".nextflow", ".snakemake", "__pycache__"})
 
 
@@ -58,8 +64,10 @@ def _run(cmd: list[str], cwd: Path, hint: str) -> None:
 
 def _is_scratch(relative: Path) -> bool:
     """Whether a path sits inside an engine's scratch area (or is an engine log)."""
-    return any(part in SCRATCH_NAMES for part in relative.parts) or relative.name.startswith(
-        ".nextflow"
+    return (
+        any(part in SCRATCH_NAMES for part in relative.parts)
+        or relative.name.startswith(".nextflow")
+        or relative.parts[:2] == ("work", "conda")  # Nextflow's conda env cache; see SCRATCH_NAMES
     )
 
 

@@ -9,7 +9,7 @@ crate and trimming it.
 | Fixture | Generated from | Producer | Status |
 |---|---|---|---|
 | `snakemake_wf_rocrate.zip` | `example/snakemake_wf/` | `snakemake-report-plugin-rocrate` 0.1.0 | the suite's primary fixture |
-| `nextflow_wf_rocrate.zip` | `example/nextflow_wf/` | Nextflow + `nf-prov` 1.7.0 | **no test asserts on it yet** — see below |
+| `nextflow_wf_rocrate.zip` | `example/nextflow_wf/` | Nextflow + `nf-prov` 1.8.0 | asserted on by `tests/test_nextflow.py` |
 
 ## Regenerating
 
@@ -35,17 +35,18 @@ the packaging changed and re-running would be wasted work.
   `#task/<hash>/<leaf>` and lives at `work/<hash[:2]>/<hash[2:]>/<leaf>` (42/42 resolve), and it is
   the only copy of any intermediate the workflow does not `publishDir` — see
   `IMPLEMENTATION_PLAN.md` §17.8. Only genuine engine state is excluded (`.nextflow*`,
-  `__pycache__`).
+  `__pycache__`, and `work/conda` — Nextflow's conda-env cache, which a run may materialise inside
+  `work/` and which no `#task/<hash>` reference points into).
   It also **saves and restores `nextflow.config`**, because `nf-prov` overwrites that file in place
   with the resolved configuration and would otherwise clobber the committed source.
 
-## Why the Nextflow fixture has no tests
+## The Nextflow fixture
 
-The uploader does not handle Nextflow crates correctly yet — the provenance graph comes out empty
-(0 of 59 steps linked) and 9 files are wrongly reported missing. That is `IMPLEMENTATION_PLAN.md`
-§17 (Phase 6). Asserting on today's output would pin the broken behaviour in, so the fixture is
-committed as a **regression target** and the tests arrive with the fixes. It reproduces the §17.3
-measurement exactly: 113 objects, 54 ENTRY, 59 steps, 9 missing.
+Since **nf-prov 1.8.0** the uploader reads this crate end-to-end (`tests/test_nextflow.py`): inputs
+are routed through file params, so each is copied into the crate with a relative `@id` and resolves
+— **17/17** real steps linked, **0** files missing (was 0/59 and 9 under `nf-prov` ≤ 1.7.0). See
+`IMPLEMENTATION_PLAN.md` §17.3 and `example/nextflow_wf/readme.md`. The fixture holds only the task
+`work/` dirs the crate actually references (stale dirs from earlier runs are pruned before zipping).
 
 ## What was removed
 

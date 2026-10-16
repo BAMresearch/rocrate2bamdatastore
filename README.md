@@ -6,6 +6,9 @@ provenance of a computational-workflow run — into the BAM **openBIS** datastor
 The crate is the one produced by the Snakemake report plugin
 [`snakemake-report-plugin-rocrate`](https://github.com/snakemake/snakemake-report-plugin-rocrate),
 so any Snakemake workflow that enables that reporter can be uploaded with no workflow-specific code.
+Nextflow runs are also read end-to-end when the [`nf-prov`](https://github.com/nextflow-io/nf-prov)
+plugin (≥ 1.8.0) writes the crate and inputs are passed as file params — see
+[`example/nextflow_wf/readme.md`](example/nextflow_wf/readme.md).
 
 > **Status: prototype, read and write paths working.** Phases 0–3 are built: crates are single-run,
 > and every object lands in the one collection named by `--collection`. Verified end-to-end against
@@ -90,12 +93,15 @@ black . && isort .     # formatting
 ```
 
 The fixtures in `tests/test_data/` are **generated from the example workflows in this repository**
-(`example/snakemake_wf/`), so they can be re-cut whenever a reporter plugin changes:
+(`example/snakemake_wf/` and `example/nextflow_wf/`), so they can be re-cut whenever a reporter
+plugin changes:
 
 ```bash
-python tests/test_data/build_fixtures.py
+python tests/test_data/build_fixtures.py             # both
+python tests/test_data/build_fixtures.py --only nextflow_wf
 ```
 
-That needs the `snakemake-env` environment with the reporter plugin installed — see
-[`example/snakemake_wf/readme.md`](example/snakemake_wf/readme.md). Details and the rationale are in
-[`tests/test_data/README.md`](tests/test_data/README.md).
+That needs the `snakemake-env` environment with the reporter plugin installed (Snakemake), or a
+`nextflow` env with `nf-prov` (Nextflow) — see each example's `readme.md`
+([snakemake](example/snakemake_wf/readme.md), [nextflow](example/nextflow_wf/readme.md)). Details
+and the rationale are in [`tests/test_data/README.md`](tests/test_data/README.md).

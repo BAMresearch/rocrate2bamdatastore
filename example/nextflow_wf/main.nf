@@ -20,7 +20,27 @@
  */
 
 params.meshes = "mesh_1,mesh_2,mesh_3,mesh_4,mesh_5"
-params.outdir = "${projectDir}/results"
+params.outdir = "results"
+
+/*
+ * Every input file is declared as its own param. nf-prov >= 1.8.0 recognises a
+ * param whose value is a single local file, copies it into the RO-Crate, and
+ * gives it a *relative* `<param>/<basename>` @id — so no absolute `file://`
+ * launch path leaks into the crate (which is what blocked the uploader; see
+ * IMPLEMENTATION_PLAN.md §17.3). `nextflow_schema.json` declares them
+ * `format: file-path` so the plugin classifies them by type, independent of
+ * how the value happens to resolve at runtime.
+ */
+params.meshing_script        = "${projectDir}/scripts/meshing.py"
+params.sim_script            = "${projectDir}/scripts/simulation.py"
+params.postprocessing_script = "${projectDir}/scripts/postprocessing.py"
+params.plot_script           = "${projectDir}/scripts/convergence_plot.py"
+
+params.mesh1_input = "${projectDir}/inputs/mesh_1/input.yaml"
+params.mesh2_input = "${projectDir}/inputs/mesh_2/input.yaml"
+params.mesh3_input = "${projectDir}/inputs/mesh_3/input.yaml"
+params.mesh4_input = "${projectDir}/inputs/mesh_4/input.yaml"
+params.mesh5_input = "${projectDir}/inputs/mesh_5/input.yaml"
 
 /*
  * Each process declares its script as a `path` input rather than calling it
@@ -116,17 +136,25 @@ workflow {
     /*
      * `file(...)` (not `Channel.fromPath`) makes each script an implicit *value*
      * channel, so it can be consumed once per mesh. A queue channel would be
-     * drained by the first task and the other four would never run.
+     * drained by the first task and the other four would never run. The paths
+     * come from params (above) so nf-prov records them as crate-relative inputs.
      */
-    meshing_script = file("${projectDir}/scripts/meshing.py")
-    simulation_script = file("${projectDir}/scripts/simulation.py")
-    postprocessing_script = file("${projectDir}/scripts/postprocessing.py")
-    plot_script = file("${projectDir}/scripts/convergence_plot.py")
+    meshing_script = file(params.meshing_script)
+    simulation_script = file(params.sim_script)
+    postprocessing_script = file(params.postprocessing_script)
+    plot_script = file(params.plot_script)
 
-    // mesh_1 … mesh_5 -> (name, inputs/<name>/input.yaml), the Snakefile's {name} wildcard
+    // mesh_1 … mesh_5 -> (name, its own input.yaml param), the Snakefile's {name}
+    // wildcard. Each input.yaml is a distinct param, so each gets a distinct
+    // `<param>/input.yaml` @id in the crate rather than colliding on basename.
+    def mesh_input = [
+        mesh_1: file(params.mesh1_input), mesh_2: file(params.mesh2_input),
+        mesh_3: file(params.mesh3_input), mesh_4: file(params.mesh4_input),
+        mesh_5: file(params.mesh5_input),
+    ]
     mesh_inputs = Channel
         .fromList(params.meshes.tokenize(','))
-        .map { name -> tuple(name, file("${projectDir}/inputs/${name}/input.yaml")) }
+        .map { name -> tuple(name, mesh_input[name]) }
 
     GenerateMesh(mesh_inputs, meshing_script)
     RunSimulation(GenerateMesh.out.meshed, simulation_script)

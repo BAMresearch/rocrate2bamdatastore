@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "nextflow_wf pipeline parameters",
+  "description": "Input-file params, declared so nf-prov (>=1.8.0) classifies each as a file and copies it into the RO-Crate with a relative <param>/<basename> @id instead of an absolute file:// path.",
+  "type": "object",
+  "defs": {
+    "input_files": {
+      "title": "Input files",
+      "type": "object",
+      "properties": {
+        "meshing_script": { "type": "string", "format": "file-path" },
+        "sim_script": { "type": "string", "format": "file-path" },
+        "postprocessing_script": { "type": "string", "format": "file-path" },
+        "plot_script": { "type": "string", "format": "file-path" },
+        "mesh1_input": { "type": "string", "format": "file-path" },
+        "mesh2_input": { "type": "string", "format": "file-path" },
+        "mesh3_input": { "type": "string", "format": "file-path" },
+        "mesh4_input": { "type": "string", "format": "file-path" },
+        "mesh5_input": { "type": "string", "format": "file-path" }
+      }
+    }
+  },
+  "allOf": [{ "$ref": "#/defs/input_files" }]
+}

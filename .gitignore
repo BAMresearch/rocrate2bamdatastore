@@ -40,6 +40,7 @@ example/snakemake_wf/*
 example/nextflow_wf/*
 !example/nextflow_wf/main.nf
 !example/nextflow_wf/nextflow.config
+!example/nextflow_wf/nextflow_schema.json
 !example/nextflow_wf/readme.md
 !example/nextflow_wf/scripts/
 !example/nextflow_wf/inputs/
