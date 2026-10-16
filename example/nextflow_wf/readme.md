@@ -47,11 +47,11 @@ nextflow run main.nf
 
 2. upload with `rocrate2openbis`
 
-`nf-prov` writes a bare `ro-crate-metadata.json` next to `main.nf` rather than a packaged `.zip`.
-That needs no zipping: the uploader accepts a **directory** as well as a `.zip`, so point it at this
+`nf-prov` writes a bare `ro-crate-metadata.json` next to `main.nf` rather than a packaged `.zip` as snakemake.
+The uploader accepts a **directory** as well as a `.zip`, so point it at this
 folder. Always dry-run first.
 
-> **Note ** Nextflow RO-Crate has an additional CreateAction step `publish`mirroring the `copy`step from work directory to result directory. It will be also uploaded to openbis
+> **Note ** Nextflow RO-Crate has an additional CreateAction step `publish` mirroring the `copy` step from work directory to result directory. It will be also uploaded to openbis
 
 ```
 conda activate openbis
