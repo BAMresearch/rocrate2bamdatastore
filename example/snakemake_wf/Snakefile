@@ -2,6 +2,9 @@ import os
 from pathlib import Path
 
 # simple dummy workflow for testing openbis uploading
+# meshing - simulating - postprocessing --> convergence plot
+
+# full workflow for 5 different input files summarized in rule all
 
 meshes = [1, 2, 3, 4, 5]
 
