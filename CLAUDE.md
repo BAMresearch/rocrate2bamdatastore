@@ -63,7 +63,7 @@ black . && isort .                            # format (config in pyproject.toml
 black --check . && isort --check-only .       # CI-style check
 
 rocrate2openbis --help
-rocrate2openbis --space 7.7_ARADERMA --project P --collection RUN_1_1 --dry-run tests/test_data/snakemake_wf_rocrate.zip
+rocrate2openbis --space MY_SPACE --project P --collection RUN_1_1 --dry-run tests/test_data/snakemake_wf_rocrate.zip
 
 python tests/test_data/build_fixtures.py      # regenerate fixtures from example/ (needs snakemake-env)
 ```

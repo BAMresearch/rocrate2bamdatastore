@@ -288,10 +288,9 @@ the plan's "planner + `check_integrity()`" section.
 
 ## 6. The openBIS target
 
-- **Instances:** `https://playground.datastore.bam.de/` (test), `https://main.datastore.bam.de/`
-  (prod). `Openbis(url, use_cache=False)`, then `o.login(user, getpass.getpass(), save_token=True)`.
-- **Naming:** space `7.7_ARADERMA`; identifiers `/{SPACE}/{PROJECT}` and
-  `/{SPACE}/{PROJECT}/{COLLECTION}`; person `/BAM_GLOBAL/BAM_DATA/ARADERMA`.
+- **Instances:** `https://playground.datastore.bam.de/` (test), `Openbis(url, use_cache=False)`, then `o.login(user, getpass.getpass(), save_token=True)`.
+- **Naming:** space `{SPACE}`; identifiers `/{SPACE}/{PROJECT}` and
+  `/{SPACE}/{PROJECT}/{COLLECTION}`; person `/BAM_GLOBAL/BAM_DATA/{NAME}`.
 - **Collection types:** `UNKNOWN`, `COLLECTION`, `DEFAULT_EXPERIMENT`, `MEASUREMENTS_COLLECTION`
   — we use `COLLECTION`.
 - **Dataset types:** `RAW_DATA` for everything, `ELN_PREVIEW` for images.

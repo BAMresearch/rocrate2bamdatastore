@@ -37,6 +37,6 @@ snakemake --reporter rocrate \
 
 ```
 conda activate openbis
-rocrate2openbis --space 7.7_ARADERMA --project TESTPROJECT --collection TEST_WF --dry-run wf_rocrate.zip
-rocrate2openbis --space 7.7_ARADERMA --project TESTPROJECT --collection TEST_WF wf_rocrate.zip
+rocrate2openbis --space MY_SPACE --project TESTPROJECT --collection TEST_WF --dry-run wf_rocrate.zip
+rocrate2openbis --space MY_SPACE --project TESTPROJECT --collection TEST_WF wf_rocrate.zip
 ```

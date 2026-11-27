@@ -32,7 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("crate", help="path to the RO-Crate (.zip or directory)")
     parser.add_argument(
-        "--space", required=True, help="target openBIS space code, e.g. 7.7_ARADERMA"
+        "--space", required=True, help="target openBIS space code"
     )
     parser.add_argument("--project", required=True, help="target openBIS project code")
     parser.add_argument(

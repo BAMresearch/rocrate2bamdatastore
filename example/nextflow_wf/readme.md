@@ -56,8 +56,8 @@ folder. Always dry-run first.
 ```
 conda activate openbis
 cd example/nextflow_wf
-rocrate2openbis --space 7.7_ARADERMA --project TESTPROJECT --collection NEXTFLOW_WF --dry-run .
-rocrate2openbis --space 7.7_ARADERMA --project TESTPROJECT --collection NEXTFLOW_WF .
+rocrate2openbis --space MY_SPACE --project TESTPROJECT --collection NEXTFLOW_WF --dry-run .
+rocrate2openbis --space MY_SPACE --project TESTPROJECT --collection NEXTFLOW_WF .
 ```
 
 To re-run from scratch, delete `results/`, `work/`, `.nextflow/`, the copied `*_script/` and

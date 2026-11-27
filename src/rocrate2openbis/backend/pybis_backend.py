@@ -37,7 +37,7 @@ class PybisBackend(base.Backend):
     or mis-typed method is caught at class-definition time rather than at first live call.
 
     Args:
-        url: The openBIS instance URL (e.g. ``https://playground.datastore.bam.de/``).
+        url: The test instance URL (e.g. ``https://playground.datastore.bam.de/``).
         verify_certificates: Whether to verify the TLS certificate (default ``True``).
     """
 

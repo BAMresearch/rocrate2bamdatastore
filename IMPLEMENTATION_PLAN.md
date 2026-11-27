@@ -16,7 +16,7 @@ against `playground`** — Phase 2's write path under the (since superseded) per
 separately, live-write-confirmed clean with no new instance-specific surprises.
 
 ```
-rocrate2openbis --space 7.7_ARADERMA --project MY_PROJECT --collection RUN_2026_09_24 path/to/crate.zip
+rocrate2openbis --space MY_SPACE --project MY_PROJECT --collection RUN_2026_09_24 path/to/crate.zip
 ```
 
 The user is prompted for openBIS username and password. Every object the crate produces lands in
@@ -449,34 +449,9 @@ single-run fixture (§13.4); against a real, unstubbed crate the sizes are large
 may differ, but the shape — one collection, everything in it — is exactly this.
 
 ```
-$ rocrate2openbis --space 7.7_ARADERMA --project P --collection RUN_2026_09_25 --dry-run fenics_rocrate.zip
+$ rocrate2openbis --space <MY_SPACE> --project P --collection RUN_2026_09_25 --dry-run fenics_rocrate.zip
 
-Crate:   fenics_rocrate.zip (provenance-run-crate-0.5)
-Target:  /7.7_ARADERMA/P
 
-COLLECTION /7.7_ARADERMA/P/RUN_2026_09_25    [CREATE]
-  ENTRY  FILE_RUN_2026_09_25_CREATE_MESH_PY create_mesh.py                        3.3 kB  +RAW_DATA
-  ENTRY  FILE_RUN_2026_09_25_EXTERNAL_PARAMETERS_1_1_JSON _EXTERNAL/parameters_1_1.json          270 B  +RAW_DATA  [preview]
-  ENTRY  FILE_RUN_2026_09_25_MESH_MSH     mesh.msh                                67 B  +RAW_DATA
-  ENTRY  FILE_RUN_2026_09_25_RUN_SIMULATION_PY run_simulation.py                    11.3 kB  +RAW_DATA
-  ENTRY  FILE_RUN_2026_09_25_SNAKEFILE    Snakefile                              945 B  +RAW_DATA
-           children → FILE_RUN_2026_09_25_CREATE_MESH_PY, FILE_RUN_2026_09_25_RUN_SIMULATION_PY
-  ENTRY  FILE_RUN_2026_09_25_SOLUTION_FIELD_DATA_ZIP solution_field_data.zip                180 B  +RAW_DATA
-  ENTRY  FILE_RUN_2026_09_25_SOLUTION_METRICS_JSON solution_metrics.json                  429 B  +RAW_DATA  [preview]
-  EXPERIMENTAL_STEP  STEP_RUN_2026_09_25_PROCESSING_STEP_2 create_mesh_2      [job 2]
-           parents  ← FILE_RUN_2026_09_25_CREATE_MESH_PY, FILE_RUN_2026_09_25_EXTERNAL_PARAMETERS_1_1_JSON
-           children → FILE_RUN_2026_09_25_MESH_MSH
-           start_date 2026-06-30 18:59:12 +0200   end_date 2026-06-30 18:59:12 +0200   finished_flag true
-  EXPERIMENTAL_STEP  STEP_RUN_2026_09_25_PROCESSING_STEP_1 run_simulation_1   [job 1]
-           parents  ← FILE_RUN_2026_09_25_RUN_SIMULATION_PY, FILE_RUN_2026_09_25_EXTERNAL_PARAMETERS_1_1_JSON, FILE_RUN_2026_09_25_MESH_MSH
-           children → FILE_RUN_2026_09_25_SOLUTION_FIELD_DATA_ZIP, FILE_RUN_2026_09_25_SOLUTION_METRICS_JSON
-           start_date 2026-06-30 18:59:14 +0200   end_date 2026-06-30 18:59:14 +0200   finished_flag true
-  EXPERIMENTAL_STEP  STEP_RUN_2026_09_25_PROCESSING_STEP_BENCHMARK benchmark          [synthetic wrapper]
-           start_date 2026-06-30 18:59:12 +0200   end_date 2026-06-30 18:59:14 +0200   finished_flag true
-
-SUMMARY   1 collections · 10 objects (7 ENTRY, 3 EXPERIMENTAL_STEP) · 7 datasets · ~16.5 kB
-WARNINGS  0 missing file(s)
-```
 
 Two things in that output are deliberate, not typos: `create_mesh_2`'s `start_date` and `end_date`
 are **equal** (§12 point 5), and the step **codes** carry the crate's `@id`
@@ -1108,7 +1083,7 @@ four processes into `modules/*.nf` silences the warning but leaves the result **
 #### Both §17.3 questions are now answered — by measurement, not by asking
 
 1. **The absolute `file:///…` ids are not a CI artifact.** Run locally, they contain the
-   *developer's own* path (`file:///home/araderma/Documents/…`). This is systematic `nf-prov`
+   *developer's own* path . This is systematic `nf-prov`
    behaviour for inputs staged from **outside the work directory** — so defects 1 and 2 will not
    dissolve upstream, and the shared path-resolution work in §17.4 is **required**, not optional.
 2. **`publish` actions are load-bearing, not bookkeeping.** §17.2 guessed they were plumbing worth
@@ -1201,12 +1176,7 @@ Since the producer's root cannot be configured away (above) and **is not recorde
 crate** — it appears only inside the absolute `@id`s themselves — do not try to reconstruct it.
 Match each id against **what the archive actually contains**, longest path suffix first:
 
-```
-file:///home/araderma/…/nextflow_wf/inputs/mesh_1/input.yaml
-  try  home/araderma/…/inputs/mesh_1/input.yaml   not in archive
-  …
-  try  inputs/mesh_1/input.yaml                   ✓ in archive  → use this
-```
+
 
 No knowledge of the producer's filesystem is needed, and it self-validates: if nothing matches, the
 file genuinely is not in the crate, so `MISSING_FILE` is then *honest*.

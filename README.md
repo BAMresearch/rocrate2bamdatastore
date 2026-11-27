@@ -34,7 +34,7 @@ pip install -e .
 ## Usage
 
 ```bash
-rocrate2openbis --space 7.7_ARADERMA --project MY_PROJECT --collection RUN_2026_09_25 path/to/crate.zip
+rocrate2openbis --space MY_SPACE --project MY_PROJECT --collection RUN_2026_09_25 path/to/crate.zip
 ```
 
 You are prompted for your openBIS username and password. The crate is single-run; every object it
@@ -44,7 +44,7 @@ relationships — lands in the **one collection** named by `--collection`.
 Preview what *would* be uploaded, without contacting openBIS:
 
 ```bash
-rocrate2openbis --space 7.7_ARADERMA --project MY_PROJECT --collection RUN_2026_09_25 --dry-run path/to/crate.zip
+rocrate2openbis --space MY_SPACE --project MY_PROJECT --collection RUN_2026_09_25 --dry-run path/to/crate.zip
 ```
 
 ### Re-running is safe (idempotent)
