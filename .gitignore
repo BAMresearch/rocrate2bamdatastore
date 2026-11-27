@@ -45,3 +45,5 @@ example/nextflow_wf/*
 !example/nextflow_wf/scripts/
 !example/nextflow_wf/inputs/
 !example/nextflow_wf/envs/
+
+docs/
