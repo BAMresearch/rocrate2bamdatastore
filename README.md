@@ -1,5 +1,7 @@
 # rocrate2openbis
 
+**UNDER DEVELOPMENT**
+
 Upload the contents of an [RO-Crate](https://www.researchobject.org/ro-crate/) — the files and
 provenance of a computational-workflow run — into the BAM **openBIS** datastore.
 
