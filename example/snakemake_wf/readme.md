@@ -24,6 +24,8 @@ cd example/snakemake_wf
 snakemake --use-conda --cores all results/convergence_plot.png
 ```
 
+for teh rocrate report, it's better if the snakemake file lifes in the main folder (to link all producing files correctly)
+
 2. run the reporter to get the RO-Crate
 
 ```
@@ -32,6 +34,8 @@ snakemake --reporter rocrate \
           --report-rocrate-main-tool python \
           --cores 1
 ```
+
+if there is a conda related error check 'conda env export'. If there is an '(CondaExportWarning)', fix it or run 'export PYTHONWARINGS=ignore'.
 
 3. upload with `rocrate2openbis`
 
